@@ -1,4 +1,6 @@
-import { area, bounds, cross, dist, edges, EPS, mix, nestedRings, offsetPolygons, pt, segmentHitsBox } from './geometry.js';
+import { bounds, dist, edges, EPS, mix, nestedRings, offsetPolygons, pt, scanlineSpans, segmentHitsBox } from './geometry.js';
+import { planVCarve } from './vcarve.js';
+import { variableRasterStrokes } from './raster.js';
 import { usesRelief, validateProject } from './project.js';
 import { prepareSurface } from './relief/surface.js';
 import { reliefDepth, reliefRegion, reliefStrokes } from './relief/toolpath.js';
@@ -47,68 +49,14 @@ function pocketPaths(shapes, tool) {
   const result = [];
   for (let index = 0; index < slices; index++) {
     const y = b.bottom + (index + 0.5) * b.height / slices;
-    const hits = segments.flatMap(([a, b]) => (a.y > y) === (b.y > y) ? [] : [a.x + (y - a.y) * (b.x - a.x) / (b.y - a.y)]);
-    hits.sort((a, b) => a - b);
-    requireCondition(hits.length % 2 === 0, 'The pocket could not be resolved into closed cutting regions.');
-    for (let j = 0; j < hits.length; j += 2) {
-      if (hits[j + 1] - hits[j] < MARGIN) continue;
-      const points = [pt(hits[j], y), pt(hits[j + 1], y)];
+    for (const [left, right] of scanlineSpans(segments, y)) {
+      if (right - left < MARGIN) continue;
+      const points = [pt(left, y), pt(right, y)];
       if (index % 2) points.reverse();
       result.push({ points, closed: false });
     }
   }
   return [...result, ...paths.map(points => ({ points, closed: true }))];
-}
-
-function vcarveBranches(points, maximum, tool, label) {
-  requireCondition(points.length <= 48, `${label} has too many vertices for V-carving. Use a convex polygon with up to 48 vertices.`);
-  nestedRings([{ points, name: label }]);
-  if (area(points) < 0) points = points.toReversed();
-  requireCondition(points.every((p, i) => cross(p, points[(i + 1) % points.length], points[(i + 2) % points.length]) > EPS),
-    `${label} must be strictly convex for this V-carve strategy. Use Engrave for arbitrary outlines.`);
-  const lines = edges(points).map(([a, b]) => {
-    const length = dist(a, b);
-    const x = (a.y - b.y) / length, y = (b.x - a.x) / length;
-    return { x, y, c: -x * a.x - y * a.y };
-  });
-  const toDepth = 1 / Math.tan(tool.angle * Math.PI / 360);
-  const distance = (line, p) => line.x * p.x + line.y * p.y + line.c;
-  const result = [];
-  for (let i = 0; i < lines.length; i++) {
-    for (let j = i + 1; j < lines.length; j++) {
-      const a = lines[i], b = lines[j];
-      // The locus where these edges have equal distance, clipped by all other edges.
-      const normal = pt(a.x - b.x, a.y - b.y);
-      const norm2 = normal.x ** 2 + normal.y ** 2;
-      if (norm2 < EPS) continue;
-      const anchor = pt((b.c - a.c) * normal.x / norm2, (b.c - a.c) * normal.y / norm2);
-      const unit = pt(-normal.y / Math.sqrt(norm2), normal.x / Math.sqrt(norm2));
-      let low = -Infinity, high = Infinity;
-      const constraints = [a, ...lines.map(l => ({ x: l.x - a.x, y: l.y - a.y, c: l.c - a.c }))];
-      for (const line of constraints) {
-        const rate = line.x * unit.x + line.y * unit.y;
-        const value = distance(line, anchor);
-        if (Math.abs(rate) <= EPS) {
-          if (value < -EPS) { high = -Infinity; break; }
-          continue;
-        }
-        const t = -value / rate;
-        if (rate > 0) low = Math.max(low, t);
-        else high = Math.min(high, t);
-      }
-      if (!Number.isFinite(low) || !Number.isFinite(high) || high - low < MARGIN) continue;
-      const branch = [low, high].map(t => {
-        const p = pt(anchor.x + t * unit.x, anchor.y + t * unit.y);
-        const radius = Math.max(0, distance(a, p));
-        requireCondition(radius <= tool.diameter / 2 + EPS && radius * toDepth <= maximum + EPS,
-          `${label} needs a wider V-bit or a deeper cut. This strategy requires the full outline to fit in one V profile.`);
-        return { ...p, depth: radius * toDepth };
-      });
-      result.push(branch.sort((p, q) => p.depth - q.depth));
-    }
-  }
-  requireCondition(result.length, `${label} is too small to V-carve at the supported precision.`);
-  return result;
 }
 
 function withTabs(points, width) {
@@ -158,7 +106,7 @@ function operationPlan(project, operation) {
     requireCondition(maxDepth > 0, 'The roughing allowance covers the entire relief depth. Reduce the allowance.');
     requireCondition(tool.stepover <= radius, 'Relief stepover must be at most half the tool diameter.');
   }
-  if (kind === 'pocket' || (kind === 'profile' && side !== 'on')) {
+  if (kind === 'vcarve' || kind === 'pocket' || (kind === 'profile' && side !== 'on')) {
     requireCondition(targets.reduce((n, item) => n + item.points.length, 0) <= MAX_REGION_VERTICES,
       'The operation has too many outline vertices. Split it into smaller operations.');
   }
@@ -168,7 +116,7 @@ function operationPlan(project, operation) {
   }
 
   const moves = [];
-  let current = null, cutDistance = 0, seconds = 0;
+  let current = null, cutDistance = 0, seconds = 0, vcarveStrategy;
   const at = (position, z, type, feed) => {
     const move = { ...position, z, type, ...(feed ? { feed } : {}) };
     requireCondition(moves.length < MAX_MOVES, 'This operation exceeds the move budget. Split it into smaller jobs.');
@@ -215,7 +163,18 @@ function operationPlan(project, operation) {
     if (path.closed) at(start, z, 'cut', tool.feed);
   };
 
-  const passes = depths(relief ? maxDepth : depth, tool.stepdown);
+  const traceSurface = ([start, ...points]) => {
+    plunge(start, start.z);
+    let previous = start;
+    for (const point of points) {
+      const dz = Math.abs(point.z - previous.z);
+      const feed = dz ? Math.min(tool.feed, tool.plunge * Math.hypot(dist(previous, point), dz) / dz) : tool.feed;
+      at(point, point.z, 'cut', feed);
+      previous = point;
+    }
+  };
+
+  const passes = kind === 'vcarve' ? [] : depths(relief ? maxDepth : depth, tool.stepdown);
   const tabPaths = new Map();
   if (relief) {
     const surface = prepareSurface(project.relief);
@@ -223,30 +182,29 @@ function operationPlan(project, operation) {
     requireCondition(region.left - radius >= MARGIN && region.bottom - radius >= MARGIN &&
       region.right + radius <= stock.width - MARGIN && region.top + radius <= stock.height - MARGIN,
       'The relief boundary, margin and cutter do not fit the stock. Reposition or scale the model, or reduce the margin.');
-    for (const [start, ...points] of reliefStrokes(surface, operation, tool, passes, MAX_MOVES)) {
-      plunge(start, start.z);
-      let previous = start;
-      for (const point of points) {
-        const dz = Math.abs(point.z - previous.z);
-        const feed = dz ? Math.min(tool.feed, tool.plunge * Math.hypot(dist(previous, point), dz) / dz) : tool.feed;
-        at(point, point.z, 'cut', feed);
-        previous = point;
-      }
-    }
+    for (const stroke of reliefStrokes(surface, operation, tool, passes, MAX_MOVES)) traceSurface(stroke);
     requireCondition(moves.length, 'There is no reachable material in this relief operation. Check the tool diameter, allowance and boundary margin.');
   } else if (kind === 'vcarve') {
     requireCondition(targets.every(s => s.closed), 'V-carving needs a closed convex outline.');
-    const branches = targets.flatMap(s => vcarveBranches(s.points, depth, tool, s.name));
-    const needed = Math.max(...branches.map(branch => branch[1].depth));
-    for (const pass of depths(needed, tool.stepdown)) {
-      for (const [a, b] of branches) {
-        const za = Math.min(a.depth, pass);
-        plunge(a, -(startDepth + za));
-        if (za < pass && pass < b.depth) {
-          const mid = mix(a, b, (pass - a.depth) / (b.depth - a.depth));
-          at(mid, -(startDepth + pass), 'cut', Math.min(tool.feed, tool.plunge));
+    const strategy = planVCarve(targets, operation, tool);
+    vcarveStrategy = strategy.kind;
+    const cutPasses = depths(strategy.depth, tool.stepdown);
+    for (const pass of cutPasses) {
+      if (strategy.kind === 'raster') {
+        for (const { points, heights } of strategy.rows) {
+          for (const stroke of variableRasterStrokes(points, heights, strategy.top - pass, strategy.top)) traceSurface(stroke);
         }
-        at(b, -(startDepth + Math.min(b.depth, pass)), 'cut', Math.min(tool.feed, tool.plunge));
+      } else {
+        for (const [a, b] of strategy.branches) {
+          const za = Math.min(a.depth, pass);
+          const points = [{ ...a, z: -(startDepth + za) }];
+          if (za < pass && pass < b.depth) {
+            const mid = mix(a, b, (pass - a.depth) / (b.depth - a.depth));
+            points.push({ ...mid, z: -(startDepth + pass) });
+          }
+          points.push({ ...b, z: -(startDepth + Math.min(b.depth, pass)) });
+          traceSurface(points);
+        }
       }
     }
   } else if (kind === 'drill') {
@@ -263,7 +221,7 @@ function operationPlan(project, operation) {
     for (const pass of passes) for (const path of paths) trace(path, -(startDepth + pass));
   }
   at(current, stock.clearance, 'lift');
-  return { operation, tool, moves, cutDistance, seconds };
+  return { operation, tool, moves, cutDistance, seconds, ...(vcarveStrategy ? { vcarveStrategy } : {}) };
 }
 
 export function planJob(source) {
@@ -294,5 +252,6 @@ export function planJob(source) {
       blockers.push(`${operation.name}: ${error.message}`);
     }
   }
+  if (operations.some(item => item.vcarveStrategy === 'raster')) notes.push('Raster V-carving approximates the carved surface. Review fine details and flat-bottom areas in 3D stock preview.');
   return { project, operations, blockers, notes, moves, cutDistance, seconds };
 }

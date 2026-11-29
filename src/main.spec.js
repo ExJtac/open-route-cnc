@@ -183,3 +183,21 @@ test('an imported STL creates a relief, can be machined without vectors, and sur
   await step(page, 'Toolpaths').click();
   await expect(page.getByRole('button', { name: '3D roughing Ready' })).toBeVisible();
 });
+
+test('an SVG outline with a hole can use automatic raster V-carving', async ({ page }) => {
+  await page.goto('/');
+  await page.getByRole('button', { name: 'New', exact: true }).click();
+  await page.getByRole('button', { name: 'Blank job' }).click();
+  const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="100mm" height="80mm" viewBox="0 0 100 80"><path d="M10 10H50V42H10Z M24 21H36V31H24Z"/></svg>';
+  await page.locator('#file-picker').setInputFiles({ name: 'Letter.svg', mimeType: 'image/svg+xml', buffer: Buffer.from(svg) });
+  await expect(stage(page).locator('[data-vector]')).toHaveCount(2);
+  await step(page, 'Toolpaths').click();
+  await page.getByRole('button', { name: 'Add toolpath' }).click();
+  await page.getByRole('button', { name: /V-carve Vary depth/ }).click();
+  await expect(page.getByRole('button', { name: 'V-carve Ready' })).toBeVisible();
+  await expect(page.getByText('Automatic uses raster carving for these outlines.')).toBeVisible();
+  await page.getByLabel('V-carve strategy').selectOption('medial');
+  await expect(page.getByText(/Medial V-carving needs separate/)).toBeVisible();
+  await page.getByLabel('V-carve strategy').selectOption('raster');
+  await expect(page.getByRole('button', { name: 'V-carve Ready' })).toBeVisible();
+});

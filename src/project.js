@@ -12,7 +12,7 @@ export const OPERATIONS = {
   pocket: { label: 'Pocket', description: 'Clear a flat-bottom recess.', color: '#177861' },
   engrave: { label: 'Engrave', description: 'Trace a line at a fixed depth.', color: '#975c24' },
   drill: { label: 'Drill', description: 'Plunge at each selected center.', color: '#8254ba' },
-  vcarve: { label: 'V-carve', description: 'Vary depth inside a convex outline.', color: '#b3405b' },
+  vcarve: { label: 'V-carve', description: 'Vary depth inside closed outlines, including holes.', color: '#b3405b' },
   rough3d: { label: '3D roughing', description: 'Clear a relief in stepped raster passes.', color: '#9c661c' },
   finish3d: { label: '3D finishing', description: 'Finish a relief with a ball nose cutter.', color: '#297b86' },
 };
@@ -28,6 +28,7 @@ export function makeOperation(kind, shapeIds, project) {
     id: id(), name: OPERATIONS[kind].label, kind, shapeIds: usesRelief(kind) ? [] : shapeIds, toolId: tool.id,
     depth: kind === 'engrave' ? 0.5 : kind === 'vcarve' ? 3 : 2,
     startDepth: 0, side: 'outside', tabs: false, tabWidth: 10, tabHeight: 2, enabled: true,
+    ...(kind === 'vcarve' ? { vcarveMode: 'auto', vcarveResolution: 0.4 } : {}),
     ...(usesRelief(kind) ? { rasterAxis: kind === 'rough3d' ? 'x' : 'y', margin: 2.5,
       resolution: kind === 'rough3d' ? 0.7 : 0.4, allowance: kind === 'rough3d' ? 0.3 : 0 } : {}),
   };
@@ -205,6 +206,10 @@ export function validateProject(value) {
       side: oneOf(o.side, 'profile side', ['outside', 'inside', 'on']), tabs: bool(o.tabs, 'tabs flag'),
       tabWidth: number(o.tabWidth, 'tab width', 0.1, 1000), tabHeight: number(o.tabHeight, 'tab height', 0.1, 500),
       enabled: bool(o.enabled, 'enabled flag'),
+      ...(kind === 'vcarve' ? {
+        vcarveMode: oneOf(o.vcarveMode ?? 'medial', 'V-carve strategy', ['auto', 'medial', 'raster']),
+        vcarveResolution: number(o.vcarveResolution ?? 0.4, 'V-carve sampling distance', 0.02, 25),
+      } : {}),
       ...(usesRelief(kind) ? {
         rasterAxis: oneOf(o.rasterAxis, 'raster direction', ['x', 'y']),
         margin: number(o.margin, 'relief boundary margin', 0, 500),

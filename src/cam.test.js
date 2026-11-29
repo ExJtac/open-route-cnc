@@ -69,7 +69,7 @@ test('pocket moves preserve the cutter-radius boundary around an island', () => 
 test('V-carving a square has an exact medial depth for a 90 degree cutter', () => {
   const p = fixture('vcarve', rectangle(40, 40, 8, 8));
   Object.assign(p.tools[1], { diameter: 10, angle: 90 });
-  p.operations[0].depth = 4;
+  Object.assign(p.operations[0], { depth: 4, vcarveMode: 'medial' });
   const result = planJob(p);
   assert.deepEqual(result.blockers, []);
   const cuts = result.operations[0].moves.filter(m => m.type === 'cut');
@@ -169,4 +169,52 @@ test('grblHAL and FluidNC use the documented Grbl-compatible motion subset', () 
     assert.deepEqual(outputFiles(planJob(project)).map(({ name, text }) => ({ name, text })),
       [{ name: legacy.name, text: legacy.text }]);
   }
+});
+
+test('automatic V-carving preserves a hole and caps the tapered cut at the selected depth', () => {
+  const project = fixture('vcarve', rectangle(32, 34, 32, 24));
+  const hole = shape('Inner letter counter', rectangle(44, 42, 8, 7), true);
+  project.shapes.push(hole);
+  project.operations[0].shapeIds.push(hole.id);
+  Object.assign(project.operations[0], { depth: 2, startDepth: 1 });
+  const plan = planJob(project);
+  assert.deepEqual(plan.blockers, []);
+  const [path] = plan.operations;
+  assert.equal(path.vcarveStrategy, 'raster');
+  assert.match(plan.notes.at(-1), /Raster V-carving/);
+  assert.ok(path.moves.some(move => move.z < -2.9));
+  // Independently sample the cutter width along every feed segment. Its cone
+  // must fit in the outer rectangle while staying clear of the hole.
+  for (let i = 1; i < path.moves.length; i++) {
+    const a = path.moves[i - 1], b = path.moves[i];
+    if (b.type !== 'cut') continue;
+    for (const fraction of [0, 0.25, 0.5, 0.75, 1]) {
+      const x = a.x + (b.x - a.x) * fraction, y = a.y + (b.y - a.y) * fraction;
+      const z = a.z + (b.z - a.z) * fraction;
+      const relativeDepth = Math.max(0, -z - 1);
+      const radius = relativeDepth * Math.tan(Math.PI / 6);
+      assert.ok(relativeDepth <= 2);
+      assert.ok(x - radius >= 31.9999 && x + radius <= 64.0001 && y - radius >= 33.9999 && y + radius <= 58.0001);
+      const holeDistance = Math.hypot(Math.max(44 - x, x - 52, 0), Math.max(42 - y, y - 49, 0));
+      assert.ok(radius <= holeDistance + 0.0001);
+      if (!holeDistance) assert.ok(z > -1);
+    }
+  }
+});
+
+test('raster V-carving respects a concave notch and legacy medial mode rejects it', () => {
+  const outline = [pt(30, 30), pt(55, 30), pt(55, 42), pt(42, 42), pt(42, 55), pt(30, 55)];
+  const project = fixture('vcarve', outline);
+  project.operations[0].vcarveMode = 'raster';
+  const plan = planJob(project);
+  assert.deepEqual(plan.blockers, []);
+  const [result] = plan.operations;
+  assert.equal(result.vcarveStrategy, 'raster');
+  for (const point of result.moves.filter(move => move.type === 'cut')) {
+    const radius = -point.z * Math.tan(Math.PI / 6);
+    const notchDistance = Math.hypot(Math.max(42 - point.x, 0), Math.max(42 - point.y, 0));
+    assert.ok(notchDistance > 0 && radius <= notchDistance + 0.0001);
+  }
+  project.operations[0].vcarveMode = 'medial';
+  assert.match(planJob(project).blockers[0], /strictly convex/);
 });

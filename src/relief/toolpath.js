@@ -1,4 +1,5 @@
 import { EPS } from '../geometry.js';
+import { variableRasterStrokes } from '../raster.js';
 import { SURFACE_MARGIN } from './surface.js';
 
 const MAX_GRID_INTERVALS = 65000;
@@ -25,20 +26,6 @@ function* roughRow(points, safeHeights, z, allowance) {
     else if (!pass && start >= 0) {
       yield [{ ...points[start], z }, { ...points[i], z }];
       start = -1;
-    }
-  }
-}
-
-function* finishRow(points, safeHeights, z) {
-  let stroke = [];
-  for (let i = 0; i < points.length; i++) {
-    const a = safeHeights[i - 1] ?? z, b = safeHeights[i] ?? z;
-    const next = { ...points[i], z: Math.max(z, a, b) };
-    if (stroke.length >= 2 && stroke.at(-2).z === next.z && stroke.at(-1).z === next.z) stroke[stroke.length - 1] = next;
-    else stroke.push(next);
-    if (i === points.length - 1 || (next.z >= -EPS && Math.max(z, b, safeHeights[i + 1] ?? z) >= -EPS)) {
-      if (stroke.length > 1 && stroke.some(point => point.z < -EPS)) yield stroke;
-      stroke = [next];
     }
   }
 }
@@ -73,7 +60,7 @@ export function* reliefStrokes(surface, operation, tool, passes, moveLimit) {
   for (const depth of passes) {
     for (const { points, heights } of raster) {
       if (roughing) yield* roughRow(points, heights, -depth, operation.allowance);
-      else yield* finishRow(points, heights, -depth);
+      else yield* variableRasterStrokes(points, heights, -depth);
     }
   }
 }

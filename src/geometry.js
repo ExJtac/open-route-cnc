@@ -76,6 +76,30 @@ function intersects(a, b, c, d) {
   return onSegment(a, b, c) || onSegment(a, b, d) || onSegment(c, d, a) || onSegment(c, d, b);
 }
 
+function pointSegmentDistance(p, a, b) {
+  const dx = b.x - a.x, dy = b.y - a.y;
+  const squared = dx * dx + dy * dy;
+  if (!squared) return dist(p, a);
+  const ratio = Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / squared));
+  return Math.hypot(p.x - a.x - ratio * dx, p.y - a.y - ratio * dy);
+}
+
+export function segmentDistance(a, b, c, d) {
+  if (intersects(a, b, c, d)) return 0;
+  return Math.min(pointSegmentDistance(a, c, d), pointSegmentDistance(b, c, d),
+    pointSegmentDistance(c, a, b), pointSegmentDistance(d, a, b));
+}
+
+export function scanlineSpans(segments, y) {
+  const crossings = [];
+  for (const [a, b] of segments) {
+    if ((a.y > y) !== (b.y > y)) crossings.push(a.x + (y - a.y) * (b.x - a.x) / (b.y - a.y));
+  }
+  crossings.sort((a, b) => a - b);
+  if (crossings.length % 2) throw new Error('The scan line could not be resolved into closed cutting regions.');
+  return Array.from({ length: crossings.length / 2 }, (_, i) => [crossings[i * 2], crossings[i * 2 + 1]]);
+}
+
 export function assertSimple(points, label) {
   if (Math.abs(area(points)) < EPS) throw new Error(`${label} has no enclosed area.`);
   const segments = edges(points);

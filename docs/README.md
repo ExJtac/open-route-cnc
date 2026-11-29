@@ -2,7 +2,7 @@
 
 OpenRoute is an Apache-2.0 workbench for drawing and routing parts on a three-axis CNC. The same interface runs from the standalone HTML file or a local development server. The application stores drafts in your browser and uses local files for import, project backups, and G-code export.
 
-**Alpha.** The browser workflow and CAM geometry are tested in software. Controller and machine behavior require independent verification before cutting.
+**Beta.** The browser workflow and CAM geometry are tested in software. Controller and machine behavior require independent verification before cutting.
 
 ## Try the sample
 
@@ -25,12 +25,12 @@ Save **.oroute** to keep a portable project that includes the drawing, stock, wo
 | Profile | On-line, inside, and outside tool-center paths with optional four tabs. Offset profiles account for nested outlines and order inner outlines before outer ones. |
 | Pocket | Flat-end-mill raster clearing with a boundary finish and island preservation. Cutter radius limits what can be cleared near narrow features and inside corners. |
 | Engrave and drill | Fixed-depth line engraving and peck drilling at selected vector bounding-box centers. |
-| V-carve | Variable-depth toolpaths for strictly convex polygons of up to 48 vertices. The outline must fit within the selected V-bit width and configured maximum depth. |
+| V-carve | Automatic selection between medial paths for small convex outlines and bounded raster cuts for concave outlines or outlines with nested holes. |
 | 3D relief | Binary and ASCII STL top-surface projection, positioned XY and scaled relief depth, flat-end roughing, layered ball-nose finishing, and an isometric target view. |
 | Workholding | Rectangular keep-outs inside the stock, cutter-sweep checks for those regions, and clearance checks against their entered heights. |
 | Posts | Grbl 1.1, grblHAL, FluidNC, LinuxCNC, Mach3 Mill, and MASSO G3. Each operation gets a separate file for standard three-axis milling. |
 
-Design dimensions are millimeters. Curves are tessellated for machining. Closed vectors retain their closure, and the cutter compensation engine works on a 0.001 mm integer grid. Stock preview samples the cutter path on a raster, so details smaller than a cell are approximate. Start depth below the stock top assumes the material above that plane has already been cleared. Machine control, rotary axes, arbitrary nonconvex V-carving, undercut machining, production nesting, and Vectric project compatibility are outside this release.
+Design dimensions are millimeters. Curves are tessellated for machining. Closed vectors retain their closure, and the cutter compensation engine works on a 0.001 mm integer grid. Stock preview samples the cutter path on a raster, so details smaller than a cell are approximate. Start depth below the stock top assumes the material above that plane has already been cleared. Machine control, rotary axes, undercut machining, production nesting, and Vectric project compatibility are outside this release.
 
 ## Machine a 3D relief
 
@@ -41,6 +41,12 @@ Design dimensions are millimeters. Curves are tessellated for machining. Closed 
 5. In **Preview → 3D stock**, compare the machined stock to the target relief. Export roughing and finishing separately and run them in order.
 
 The importer accepts one model of up to 12,000 triangles and 2 MB. It uses the upper envelope of overlapping faces and omits vertical faces from the projection. The base height fills gaps outside the projected surface within the machining boundary. The three-axis paths leave material at tight corners and steep walls where the cutter cannot reach. Finishing uses depth passes with conservative interpolation, so it can leave a small residual surface between grid rows or along steep features. Holder clearance and tool stickout require machine-specific checks.
+
+## Carve lettering and irregular outlines
+
+Import lettering converted to closed SVG paths and select the outer outlines and any inner counters together. The **Automatic** V-carve strategy uses medial paths for separate convex outlines up to 48 vertices when the complete relief fits the chosen bit and depth. It uses raster paths for other valid outlines, including concave shapes and nested holes.
+
+Use **Raster (complex)** to apply a maximum depth to wide regions and preserve holes even when the outline cannot fit the full V profile. The depth is limited by the entered maximum and tool diameter. Sampling distance and tool stepover determine how closely the raster approaches corners and flat areas. Overlapping, touching, or self-crossing outlines need cleanup before carving.
 
 ## Controller settings
 
