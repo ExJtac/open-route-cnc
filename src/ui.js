@@ -4,7 +4,7 @@ import { OPERATIONS, usesRelief } from './project.js';
 import { circumference, workStock } from './rotary/setup.js';
 import { modelBounds } from './relief/model.js';
 import { version } from '../package.json';
-import { MACHINE_TYPES, toolLengthInstruction } from './post.js';
+import { MACHINE_TYPES, offsetInstruction, toolLengthInstruction } from './post.js';
 
 export const escapeHtml = value => String(value).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 const h = escapeHtml;
@@ -368,9 +368,9 @@ export function dialogBody(kind, state, data = {}) {
         ${num('Maximum feed', 'machine.maxFeed', m.maxFeed, 'mm/min')}${num('Maximum spindle speed', 'machine.maxRPM', m.maxRPM, 'rpm')}</div>
         ${select('Spindle control', 'machine.spindle', m.spindle, [['manual', 'Manually switched'], ['controlled', 'Controlled by G-code']])}
         ${num('Controlled spindle start delay', 'machine.spinUp', m.spinUp, 's')}
-        <div id="mach3-dwell" ${m.post === 'mach3' ? '' : 'hidden'}>
-          ${select('Mach3 G04 dwell units', 'machine.mach3Dwell', m.mach3Dwell, [['s', 'Seconds'], ['ms', 'Milliseconds']])}
-        </div>` };
+        ${MACHINE_TYPES.filter(post => post.dwellSetting).map(({ id, dwellSetting, dwellLabel }) => `<div data-post-dwell="${id}" ${m.post === id ? '' : 'hidden'}>
+          ${select(`${dwellLabel} G04 dwell units`, `machine.${dwellSetting}`, m[dwellSetting], [['s', 'Seconds'], ['ms', 'Milliseconds']])}
+        </div>`).join('')}` };
   }
   if (kind === 'tool') {
     const t = data.item, p = 'tool.';
@@ -401,9 +401,13 @@ export function dialogBody(kind, state, data = {}) {
   if (kind === 'review') {
     const selected = data.files[data.fileIndex];
     const layouts = [['separate', 'One file per toolpath'], ['combined', 'Combine adjacent toolpaths with the same tool']];
-    return { title: 'Review machine files', description: `Confirm G54, tool, workholding, spindle and Z clearance in the controller. The program clears G92 offsets. ${project.rotary ? 'Verify non-wrapping A, the seam, cylinder centerline and crown. ' : ''}${toolLengthInstruction(project.machine.post)}`,
+    const { post } = project.machine;
+    const sizeNote = post === 'centroid' && data.files.some(file => file.text.length > 50000)
+      ? '<p class="dialog-description">One or more files are larger than 50 kB. Check your CNC12 edition’s mill program size limit.</p>' : '';
+    return { title: 'Review machine files', description: `Confirm G54, tool, workholding, spindle and Z clearance in the controller. ${offsetInstruction(post)} ${project.rotary ? 'Verify non-wrapping A, the seam, cylinder centerline and crown. ' : ''}${toolLengthInstruction(post)}`,
       body: `${data.canCombine ? select('Program layout', 'review.layout', data.layout, layouts) : ''}
         ${select('Toolpath file', 'review.file', String(data.fileIndex), data.files.map((f, index) => [String(index), f.name]))}
+        ${sizeNote}
         <pre class="gcode" tabindex="0" aria-label="Generated G-code">${h(selected.text)}</pre>
         <label class="check-control"><input data-field="review.approved" type="checkbox" ${data.approved ? 'checked' : ''}><span>I checked these job settings for my machine.</span></label>
         ${button('download-gcode', 'Download selected file', 'arrow-down-to-line', 'primary wide', data.approved ? '' : 'disabled')}` };

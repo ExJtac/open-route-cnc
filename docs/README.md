@@ -11,7 +11,7 @@ Open the HTML file from the [GitHub release](https://github.com/ExJtac/open-rout
 1. **Design.** Set stock, clearance, work origin, and machine envelope. Draw a rectangle, circle, line, or polygon. Drag vectors to move them, or use the Vectors panel for numeric position and dimensions. Shift-click to select multiple vectors.
 2. **Toolpaths.** Assign selected vectors, set cutting depth and tool, and put the operations in machining order. Use the tool library to set feed, plunge, stepdown, stepover, and spindle speed.
 3. **Preview.** Scrub programmed motion or inspect the approximate isometric stock. Feed time excludes travel, acceleration, dwell, and tool changes.
-4. **Export.** Choose your controller and millimeters or inches. Review the G-code and download the numbered files. Use the listed order, the correct tool, and a verified G54 with Z zero on the stock top. Output clears G92 offsets. Use the post-specific tool-length instructions shown during export. Confirm machine fit, cutter reach, workholding, spindle setup, and clearance in your controller before any live cut.
+4. **Export.** Choose your controller and millimeters or inches. Review the G-code and download the numbered files. Use the listed order, the correct tool, and a verified G54 with Z zero on the stock top. Follow the post-specific offset and tool-length instructions shown during export. Confirm machine fit, cutter reach, workholding, spindle setup, and clearance in your controller before any live cut.
 
 When consecutive toolpaths use the same tool, choose **Review G-code → Program layout → Combine adjacent toolpaths with the same tool**. Each combined file covers the range of toolpath numbers shown in its name. Toolpaths run in the order shown in the planner, with a clearance move between them. Each tool change begins a new file.
 
@@ -30,7 +30,7 @@ Save **.oroute** to keep a portable project that includes the drawing, stock, wo
 | V-carve | Automatic selection between medial paths for small convex outlines and bounded raster cuts for concave outlines or outlines with nested holes. |
 | 3D relief | Binary and ASCII STL top-surface projection, positioned XY and scaled relief depth, flat-end roughing, layered ball-nose finishing, stock and vector machining boundaries, and an isometric target view. |
 | Workholding | Rectangular keep-outs inside the stock, cutter-sweep checks for those regions, and clearance checks against their entered heights. |
-| Posts | Grbl 1.1, grblHAL, FluidNC, LinuxCNC, Mach3 Mill, and MASSO G3. Export individual toolpaths or combine consecutive toolpaths that use one tool. |
+| Posts | Grbl 1.1, grblHAL, FluidNC, LinuxCNC, Mach3 Mill, MASSO G3, EdingCNC, and Centroid CNC12 Mill. Export individual toolpaths or combine consecutive toolpaths that use one tool. |
 
 Design dimensions are millimeters. Curves are tessellated for machining. Closed vectors retain their closure, and the cutter compensation engine works on a 0.001 mm integer grid. Stock preview samples the cutter path on a raster, so details smaller than a cell are approximate. Start depth below the stock top assumes the material above that plane has already been cleared. Machine control, rotary relief machining, undercuts, multi-sheet nesting, and full native Vectric project editing are outside this release.
 
@@ -82,6 +82,8 @@ Choose **LinuxCNC** or **Mach3 Mill** and configure a non-wrapping A axis about 
 | LinuxCNC | `.ngc` | Selects exact path mode and uses second-based spindle dwell. [LinuxCNC G-code](https://www.linuxcnc.org/docs/html/gcode.html) |
 | Mach3 Mill | `.tap` | Selects exact stop mode. Match the G04 dwell setting to the controller profile. [Mach3 Mill manual](https://www.machsupport.com/wp-content/uploads/2013/02/Mach3Mill_1.84.pdf) |
 | MASSO G3 | `.nc` | Keeps controller-managed tool length compensation and uses millisecond spindle dwell. Verify the installed tool and its measured length offset before starting each file. [Supported G-codes](https://docs.masso.com.au/supported-g-codes/), [MASSO tool setter](https://docs.masso.com.au/wiring-and-setup/touch-plate) |
+| EdingCNC | `.cnc` | Selects exact path mode. Match the G04 dwell units to the controller setting. [Supported G-codes](https://docs.edingcnc.com/supported-g-code), [Dwell](https://docs.edingcnc.com/g4-dwell) |
+| Centroid CNC12 Mill | `.cnc` | Clears the XYZ local shift with G52, disables geometry smoothing for the job, and uses second-based dwell. CNC12 Free has a 50 kB mill program limit. [Mill operator manual](https://www.centroidcnc.com/centroid_diy/downloads/operator_manuals/centroid-cnc12-mill-operator-manual.pdf), [Edition limits](https://www.centroidcnc.com/centroid_diy/software_options.html) |
 
 ## Develop
 

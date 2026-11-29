@@ -2,7 +2,7 @@ import { angleAt } from './rotary/setup.js';
 
 const standard = {
   extension: 'nc', start: ['G17 G40 G49 G54 G90 G94'],
-  toolLength: 'cancel', dwell: 's', end: 'M2',
+  toolLength: 'cancel', dwell: 's', resetOffset: 'G92.1', end: 'M2',
 };
 
 const POSTS = {
@@ -13,12 +13,17 @@ const POSTS = {
     start: [...standard.start, 'G80 G61'] },
   mach3: { ...standard, label: 'Mach3 Mill', extension: 'tap', rotary: true,
     start: ['G15 G17 G40 G49 G50 G54 G69 G80 G90 G94', 'G61'],
-    dwell: 'configured', end: 'M30' },
+    dwellSetting: 'mach3Dwell', dwellLabel: 'Mach3', end: 'M30' },
   masso: { ...standard, label: 'MASSO G3', start: ['G17 G40 G54 G69 G80 G90 G94'],
     toolLength: 'tracked', dwell: 'ms', end: 'M30' },
+  eding: { ...standard, label: 'EdingCNC', extension: 'cnc', start: ['G17 G40 G49 G50 G54 G69 G80 G90 G94', 'G61'],
+    dwellSetting: 'edingDwell', end: 'M30' },
+  centroid: { ...standard, label: 'Centroid CNC12 Mill', extension: 'cnc', start: ['G17 G40 G49 G50 G54 G69 G80 G90 G94', 'G64 OFF'],
+    resetOffset: 'G52 X0 Y0 Z0', minimumDwell: 0.01, dwellDecimals: 2, end: 'M30' },
 };
 
-export const MACHINE_TYPES = Object.entries(POSTS).map(([id, post]) => ({ id, label: post.label }));
+export const MACHINE_TYPES = Object.entries(POSTS).map(([id, { label, dwellSetting, dwellLabel }]) =>
+  ({ id, label, dwellSetting, dwellLabel: dwellLabel ?? label }));
 
 export const rotaryPostSupported = post => POSTS[post]?.rotary === true;
 
@@ -26,6 +31,11 @@ export function toolLengthInstruction(post) {
   return POSTS[post].toolLength === 'tracked'
     ? 'Confirm the installed tool and its measured length offset on the controller.'
     : 'The program cancels tool length compensation. Set the work zero with the actual cutter installed.';
+}
+
+export function offsetInstruction(post) {
+  return POSTS[post].resetOffset === standard.resetOffset
+    ? 'The program clears G92 offsets.' : 'The program clears the XYZ local shift with G52.';
 }
 
 function programGroups(operations, combineAdjacent) {
@@ -48,7 +58,7 @@ export function outputFiles(plan, { combineAdjacent = false } = {}) {
   const { stock, machine, name, rotary } = plan.project;
   const post = POSTS[machine.post];
   if (!post || (rotary && !post.rotary)) throw new Error('Select a supported controller for this job.');
-  const milliseconds = post.dwell === 'ms' || (post.dwell === 'configured' && machine.mach3Dwell === 'ms');
+  const milliseconds = (machine[post.dwellSetting] ?? post.dwell) === 'ms';
   const scale = machine.units === 'in' ? 1 / 25.4 : 1;
   const digits = machine.units === 'in' ? 5 : 4;
   const coord = v => (Math.abs(v * scale) < 0.5 / 10 ** digits ? 0 : v * scale).toFixed(digits);
@@ -96,18 +106,19 @@ export function outputFiles(plan, { combineAdjacent = false } = {}) {
       '(Check fixture, work offset, tool and program in your controller)',
       machine.units === 'in' ? 'G20' : 'G21',
       ...post.start,
-      'G92.1',
+      post.resetOffset,
     ];
     if (post.toolLength === 'tracked') lines.splice(3, 0, '(Verify the active tool and its measured length offset)');
-    if (post.dwell === 'configured' && machine.spindle === 'controlled' && machine.spinUp) {
-      lines.splice(3, 0, `(Mach3 G04 dwell parameter uses ${milliseconds ? 'milliseconds' : 'seconds'})`);
+    if (post.dwellSetting && machine.spindle === 'controlled' && machine.spinUp) {
+      lines.splice(3, 0, `(${post.dwellLabel ?? post.label} G04 dwell parameter uses ${milliseconds ? 'milliseconds' : 'seconds'})`);
     }
     lines.push('M5', `G0 Z${coord(stock.clearance)}`);
     if (rotary) lines.push('(Verify non-wrapping absolute A in degrees about X)', `G0 Y${coord(0)}`);
     if (machine.spindle === 'controlled') {
       lines.push(`M3 S${Math.round(tool.rpm)}`);
       if (machine.spinUp) {
-        const delay = milliseconds ? Math.round(machine.spinUp * 1000) : machine.spinUp.toFixed(3);
+        const seconds = Math.max(post.minimumDwell ?? 0, machine.spinUp);
+        const delay = milliseconds ? Math.round(seconds * 1000) : seconds.toFixed(post.dwellDecimals ?? 3);
         lines.push(`G4 P${delay}`);
       }
     }

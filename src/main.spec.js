@@ -63,6 +63,39 @@ test('review can combine adjacent same-tool toolpaths and downloads the ordered 
   await expect(filePicker.locator('option')).toHaveCount(4);
 });
 
+test('EdingCNC dwell persists and Centroid review identifies large relief files', async ({ page }) => {
+  await page.goto('/');
+  const machineSetup = page.getByRole('button', { name: 'Machine setup' });
+  const settings = page.getByRole('dialog', { name: 'Machine setup' });
+  await machineSetup.click();
+  await settings.getByLabel('Post processor').selectOption('eding');
+  await settings.getByLabel('EdingCNC G04 dwell units').selectOption('ms');
+  await settings.getByLabel('Spindle control').selectOption('controlled');
+  await settings.getByLabel('Controlled spindle start delay').fill('1.25');
+  await settings.getByRole('button', { name: 'Apply settings' }).click();
+  await page.reload();
+  await step(page, 'Export').click();
+  await page.getByRole('button', { name: 'Review G-code' }).click();
+  const review = page.getByRole('dialog', { name: 'Review machine files' });
+  await expect(review.getByLabel('Generated G-code')).toContainText('G4 P1250');
+  await review.getByLabel('I checked these job settings for my machine.').check();
+  const download = page.waitForEvent('download');
+  await review.getByRole('button', { name: 'Download selected file' }).click();
+  expect((await download).suggestedFilename()).toBe('contour-tray-01-clear-tray-recess.cnc');
+  await review.getByRole('button', { name: 'Close dialog' }).click();
+
+  await page.getByRole('button', { name: 'New', exact: true }).click();
+  await page.getByRole('button', { name: 'Sample relief' }).click();
+  await machineSetup.click();
+  await settings.getByLabel('Post processor').selectOption('centroid');
+  await expect(settings.getByLabel('EdingCNC G04 dwell units')).toBeHidden();
+  await settings.getByRole('button', { name: 'Apply settings' }).click();
+  await step(page, 'Export').click();
+  await page.getByRole('button', { name: 'Review G-code' }).click();
+  await expect(review.getByText(/files are larger than 50 kB/)).toBeVisible();
+  await expect(review.getByLabel('Generated G-code')).toContainText('G52 X0 Y0 Z0');
+});
+
 test('a new project draws, edits, saves, and reloads a vector without losing drafts', async ({ page }) => {
   await page.goto('/');
   await page.getByRole('button', { name: 'New', exact: true }).click();

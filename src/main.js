@@ -440,7 +440,7 @@ document.addEventListener('change', event => {
           dialog.querySelector('[data-action="download-gcode"]').disabled = !value;
         }
       } else if (field === 'machine.post') {
-        dialog.querySelector('#mach3-dwell').hidden = value !== 'mach3';
+        for (const setting of dialog.querySelectorAll('[data-post-dwell]')) setting.hidden = setting.dataset.postDwell !== value;
       } else if (field === 'tool.kind') {
         dialog.querySelector('[data-field="tool.angle"]').disabled = value !== 'vbit';
       }

@@ -227,6 +227,35 @@ test('Mach3 Mill selects its controller-dependent dwell mode and resets scaling'
   assert.match(outputFiles(planJob(project))[0].text, /G4 P1250\n/);
 });
 
+test('EdingCNC posts absolute .cnc programs with configurable dwell units', () => {
+  const project = fixture('engrave');
+  Object.assign(project.machine, { post: 'eding', spindle: 'controlled', spinUp: 1.25 });
+  const [seconds] = outputFiles(planJob(project));
+  assert.match(seconds.name, /\.cnc$/);
+  assert.match(seconds.text, /G21\nG17 G40 G49 G50 G54 G69 G80 G90 G94\nG61\nG92\.1\nM5\nG0 Z6\.0000\nM3 S16000\nG4 P1\.250\nG0 X/);
+  assert.match(seconds.text, /G0 Z6\.0000\nM5\nM30\n$/);
+  project.machine.edingDwell = 'ms';
+  const saved = JSON.parse(encodeProject(project));
+  assert.equal(saved.machine.edingDwell, 'ms');
+  const [milliseconds] = outputFiles(planJob(saved));
+  assert.match(milliseconds.text, /\(EdingCNC G04 dwell parameter uses milliseconds\)/);
+  assert.match(milliseconds.text, /G4 P1250\n/);
+});
+
+test('Centroid CNC12 Mill clears its local shift and uses second-based dwell before movement', () => {
+  const project = fixture('engrave');
+  Object.assign(project.machine, { post: 'centroid', units: 'in', spindle: 'controlled', spinUp: 1.25 });
+  const [file] = outputFiles(planJob(project));
+  assert.match(file.name, /\.cnc$/);
+  assert.match(file.text, /G20\nG17 G40 G49 G50 G54 G69 G80 G90 G94\nG64 OFF\nG52 X0 Y0 Z0\nM5\nG0 Z0\.23622\nM3 S16000\nG4 P1\.25\nG0 X/);
+  assert.doesNotMatch(file.text, /\bG92(?:\.1)?\b|\bM6\b/);
+  assert.match(file.text, /G0 Z0\.23622\nM5\nM30\n$/);
+  project.machine.spinUp = 0.001;
+  assert.match(outputFiles(planJob(project))[0].text, /G4 P0\.01\n/);
+  project.machine.spinUp = 0;
+  assert.doesNotMatch(outputFiles(planJob(project))[0].text, /^G4\s/m);
+});
+
 test('grblHAL and FluidNC use the documented Grbl-compatible motion subset', () => {
   const project = fixture('engrave');
   const [legacy] = outputFiles(planJob(project));

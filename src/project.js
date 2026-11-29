@@ -41,7 +41,7 @@ export function newProject() {
   return {
     format: FORMAT, version: VERSION, name: 'Untitled job',
     stock: { width: 300, height: 200, thickness: 15, clearance: 6, origin: 'lower-left', material: 'Birch plywood' },
-    machine: { post: 'grbl', units: 'mm', width: 300, height: 200, depth: 30, clearance: 20, maxFeed: 2000, maxRPM: 24000, spindle: 'manual', spinUp: 2, mach3Dwell: 's' },
+    machine: { post: 'grbl', units: 'mm', width: 300, height: 200, depth: 30, clearance: 20, maxFeed: 2000, maxRPM: 24000, spindle: 'manual', spinUp: 2, mach3Dwell: 's', edingDwell: 's' },
     tools: [
       { id: 'flat-3', name: '3.175 mm flat end mill', kind: 'flat', diameter: 3.175, angle: 60, feed: 650, plunge: 150, stepdown: 2, stepover: 1.25, rpm: 16000 },
       { id: 'v-60', name: '60° V-bit', kind: 'vbit', diameter: 6, angle: 60, feed: 450, plunge: 100, stepdown: 1, stepover: 0.75, rpm: 16000 },
@@ -156,6 +156,7 @@ export function validateProject(value) {
     spindle: oneOf(m.spindle, 'spindle mode', ['manual', 'controlled']),
     spinUp: number(m.spinUp ?? 2, 'spindle dwell in seconds', 0, 60),
     mach3Dwell: oneOf(m.mach3Dwell ?? 's', 'Mach3 dwell units', ['s', 'ms']),
+    edingDwell: oneOf(m.edingDwell ?? 's', 'EdingCNC dwell units', ['s', 'ms']),
   };
   let rotary = null;
   if (input.rotary != null) {
