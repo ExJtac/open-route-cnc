@@ -1,0 +1,112 @@
+import { test, expect } from '@playwright/test';
+import { readFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { buildDirectory } from '../scripts/build-paths.js';
+
+const step = (page, name) => page.getByRole('navigation', { name: 'Workflow' }).getByRole('button', { name, exact: true });
+const stage = page => page.locator('#drawing');
+
+test('sample job previews actual moves and exports a reviewed Grbl file', async ({ page }) => {
+  const errors = [];
+  page.on('pageerror', error => errors.push(error.message));
+  await page.goto('/');
+  await expect(page.getByRole('heading', { name: 'Design workspace' })).toBeVisible();
+  await expect(stage(page).locator('[data-vector]')).toHaveCount(10);
+  await step(page, 'Toolpaths').click();
+  await expect(page.getByRole('heading', { name: 'Toolpath planner' })).toBeVisible();
+  await expect(page.getByRole('button', { name: /Carve maker’s mark/ })).toContainText('Ready');
+  await step(page, 'Preview').click();
+  await page.getByRole('button', { name: 'Go to start' }).click();
+  await expect(page.locator('#playback-label')).toHaveText('0%');
+  await page.getByRole('button', { name: 'Play', exact: true }).click();
+  await expect.poll(async () => Number((await page.locator('#playback-label').textContent()).replace('%', ''))).toBeGreaterThan(0);
+  await page.getByRole('button', { name: 'Pause', exact: true }).click();
+  await page.getByRole('slider', { name: 'Playback position' }).fill('1000');
+  await page.getByRole('button', { name: '3D stock' }).click();
+  await expect(page.getByLabel('Approximate isometric stock removal')).toBeVisible();
+  await expect(page.locator('#preview-error')).toBeHidden();
+  await step(page, 'Export').click();
+  await page.getByRole('button', { name: 'Review G-code' }).click();
+  await expect(page.getByLabel('Generated G-code')).toContainText('G0 Z6.0000');
+  await expect(page.getByRole('button', { name: 'Download selected file' })).toBeDisabled();
+  await page.getByLabel('I checked these job settings for my machine.').check();
+  const downloadEvent = page.waitForEvent('download');
+  await page.getByRole('button', { name: 'Download selected file' }).click();
+  const file = await downloadEvent;
+  expect(file.suggestedFilename()).toBe('contour-tray-01-clear-tray-recess.nc');
+  expect(await readFile(await file.path(), 'utf8')).toMatch(/G0 Z6.0000\nM5\nM2\n$/);
+  expect(errors).toEqual([]);
+});
+
+test('a new project draws, edits, saves, and reloads a vector without losing drafts', async ({ page }) => {
+  await page.goto('/');
+  await page.getByRole('button', { name: 'New', exact: true }).click();
+  await page.getByRole('button', { name: 'Blank job' }).click();
+  await expect(stage(page).locator('[data-vector]')).toHaveCount(0);
+  await page.getByRole('button', { name: 'Rectangle (R)' }).click();
+  const box = await stage(page).boundingBox();
+  await page.mouse.move(box.x + box.width * 0.44, box.y + box.height * 0.4);
+  await page.mouse.down();
+  await page.mouse.move(box.x + box.width * 0.63, box.y + box.height * 0.58, { steps: 8 });
+  await page.mouse.up();
+  await expect(stage(page).locator('[data-vector]')).toHaveCount(1);
+  await page.getByLabel('Left X', { exact: true }).fill('60');
+  await page.getByLabel('Width', { exact: true }).click();
+  await expect(page.getByLabel('Left X', { exact: true })).toHaveValue('60');
+  const save = page.waitForEvent('download');
+  await page.getByRole('button', { name: 'Save project' }).click();
+  const projectPath = await (await save).path();
+  const saved = JSON.parse(await readFile(projectPath, 'utf8'));
+  expect(Math.min(...saved.shapes[0].points.map(pt => pt.x))).toBeCloseTo(60);
+  await page.reload();
+  await expect(stage(page).locator('[data-vector]')).toHaveCount(1);
+  await page.locator('#file-picker').setInputFiles({ name: 'saved.oroute', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(saved)) });
+  await page.getByRole('dialog').getByRole('button', { name: 'Open project' }).click();
+  await expect(stage(page).locator('[data-vector]')).toHaveCount(1);
+});
+
+test('SVG import applies the viewBox and group transforms and preserves the job after unsupported input', async ({ page }) => {
+  await page.goto('/');
+  await page.getByRole('button', { name: 'New', exact: true }).click();
+  await page.getByRole('button', { name: 'Blank job' }).click();
+  const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="100mm" height="80mm" viewBox="0 0 100 80"><g transform="translate(10 5)"><path id="Fixture" d="M10 10H40V30H10Z"/><circle id="Bore" cx="55" cy="25" r="8"/></g></svg>';
+  const picker = page.locator('#file-picker');
+  await picker.setInputFiles({ name: 'fixture.svg', mimeType: 'image/svg+xml', buffer: Buffer.from(svg) });
+  await expect(stage(page).locator('[data-vector]')).toHaveCount(2);
+  await page.getByRole('button', { name: /Fixture Closed/ }).click();
+  await expect(page.getByLabel('Left X', { exact: true })).toHaveValue('20');
+  await expect(page.getByLabel('Bottom Y', { exact: true })).toHaveValue('45');
+  await expect(page.getByLabel('Width', { exact: true })).toHaveValue('30');
+  await page.getByRole('button', { name: /Bore Closed/ }).click();
+  await expect(page.getByLabel('Width', { exact: true })).toHaveValue('16');
+  await picker.setInputFiles({ name: 'invalid.svg', mimeType: 'image/svg+xml', buffer: Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"><text x="10" y="10">Unsupported</text></svg>') });
+  await expect(page.getByRole('status')).toContainText('Convert text');
+  await expect(stage(page).locator('[data-vector]')).toHaveCount(2);
+  await step(page, 'Toolpaths').click();
+  await page.getByRole('button', { name: 'Add toolpath' }).click();
+  await page.getByRole('button', { name: /Pocket Clear a flat-bottom recess/ }).click();
+  await expect(page.getByRole('button', { name: 'Pocket Ready' })).toBeVisible();
+});
+
+test('mobile stays within the viewport and machine limits produce an export blocker', async ({ page }) => {
+  await page.setViewportSize({ width: 393, height: 852 });
+  await page.goto('/');
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(393);
+  await page.getByRole('button', { name: 'Machine setup' }).click();
+  await page.getByLabel('Usable X', { exact: true }).fill('90');
+  await page.getByRole('button', { name: 'Apply settings' }).click();
+  await step(page, 'Export').click();
+  await expect(page.getByText('Stock exceeds the configured XY work envelope.', { exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Review G-code' })).toBeDisabled();
+});
+
+test('the production HTML opens directly with network disabled', async ({ page, context }) => {
+  const errors = [];
+  page.on('pageerror', error => errors.push(error.message));
+  await context.setOffline(true);
+  await page.goto(pathToFileURL(join(buildDirectory, 'index.html')).href);
+  await expect(page.getByRole('heading', { name: 'Design workspace' })).toBeVisible();
+  await expect(stage(page).locator('[data-vector]')).toHaveCount(10);
+  expect(errors).toEqual([]);
+});

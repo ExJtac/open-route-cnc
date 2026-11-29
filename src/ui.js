@@ -1,0 +1,304 @@
+import { bounds, pathData, round } from './geometry.js';
+import { icon } from './icons.js';
+import { MACHINE_TYPES, OPERATIONS } from './project.js';
+
+export const escapeHtml = value => String(value).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+const h = escapeHtml;
+export const button = (action, text, graphic, classes = '', extra = '') =>
+  `<button type="button" class="button ${classes}" data-action="${action}" ${extra}>${graphic ? icon(graphic) : ''}${text ? `<span>${text}</span>` : ''}</button>`;
+const field = (label, body) => `<label class="field"><span>${label}</span>${body}</label>`;
+export const input = (label, name, value, options = {}) => field(label, `<span class="input-wrap"><input aria-label="${h(label)}" data-field="${h(name)}" value="${h(value)}" type="${options.number ? 'number' : 'text'}" ${options.number ? 'step="any"' : 'maxlength="100"'} ${options.disabled ? 'disabled' : ''}>${options.unit ? `<small aria-hidden="true">${options.unit}</small>` : ''}</span>`);
+const select = (label, name, value, choices) => field(label, `<select data-field="${h(name)}">${choices.map(([key, title]) => `<option value="${h(key)}" ${value === key ? 'selected' : ''}>${h(title)}</option>`).join('')}</select>`);
+const section = (title, body, action = '') => `<section class="inspector-section"><div class="section-heading"><h3>${title}</h3>${action}</div>${body}</section>`;
+const compactIcon = (action, label, graphic, extra = '') =>
+  button(action, '', graphic, 'icon-button', `aria-label="${label}" title="${label}" ${extra}`);
+const num = (label, key, value, unit = 'mm', disabled = false) => input(label, key, round(value), { number: true, unit, disabled });
+const opsIcon = { profile: 'square', pocket: 'layers', engrave: 'pencil', drill: 'crosshair', vcarve: 'drafting-compass' };
+
+const steps = [
+  ['design', 'Design', 'drafting-compass'],
+  ['toolpaths', 'Toolpaths', 'waypoints'],
+  ['preview', 'Preview', 'box'],
+  ['export', 'Export', 'arrow-down-to-line'],
+];
+const modes = [
+  ['select', 'Select or move', 'mouse-pointer-2', 'V'],
+  ['rectangle', 'Rectangle', 'square', 'R'],
+  ['circle', 'Circle', 'circle', 'C'],
+  ['line', 'Line', 'minus', 'L'],
+  ['polygon', 'Polygon', 'waypoints', 'P'],
+  ['pan', 'Pan', 'hand', 'H'],
+];
+
+export function shell(state) {
+  const { project, page, selected, mode, undone, past, plan } = state;
+  const activeCount = project.operations.filter(o => o.enabled).length;
+  const stageName = steps.find(([key]) => key === page)[1];
+  return `
+    <header class="topbar">
+      <div class="brand"><span class="brand-mark">${icon('waypoints')}</span><strong>OpenRoute</strong><span class="brand-product">CNC</span></div>
+      <div class="project-title"><span class="project-icon">${icon('file')}</span><div>${input('Project name', 'name', project.name)}<span class="local-note"><i></i>${state.saved ? 'Saved locally' : 'Local storage unavailable'}</span></div></div>
+      <div class="header-actions">
+        ${button('new', 'New', 'plus', 'subtle')}
+        ${button('open', 'Open', 'folder-open', 'subtle')}
+        ${button('save', 'Save project', 'save', 'outline')}
+      </div>
+    </header>
+    <div class="workbench">
+      <nav class="rail" aria-label="Workflow">
+        <div class="rail-steps">${steps.map(([key, title, graphic]) =>
+          `<button type="button" class="rail-step ${page === key ? 'current' : ''}" data-action="page:${key}" ${page === key ? 'aria-current="step"' : ''} title="${title}">${icon(graphic)}<span>${title}</span></button>`).join('')}</div>
+        <div class="rail-bottom">${compactIcon('settings', 'Machine setup', 'settings-2')}${compactIcon('help', 'Help and shortcuts', 'circle-help')}</div>
+      </nav>
+      <main class="editor">
+        <header class="editor-header">
+          <div><div class="breadcrumb">Workspace ${icon('chevron-right')} ${stageName}</div><h1>${{ design: 'Design workspace', toolpaths: 'Toolpath planner', preview: 'Cut preview', export: 'Export job' }[page]}</h1></div>
+          <div class="editor-actions">
+            ${page === 'design' ? button('open', 'Import vectors', 'upload', 'outline') + button('page:toolpaths', 'Toolpaths', 'arrow-right', 'primary forward') :
+              page === 'toolpaths' ? button('page:preview', 'Preview cuts', 'arrow-right', 'primary forward') :
+              page === 'preview' ? button('page:export', 'Review export', 'arrow-right', 'primary forward') :
+              button('page:preview', 'Back to preview', 'arrow-left', 'outline')}
+          </div>
+        </header>
+        <div class="surface">
+          <div class="toolbar" role="toolbar" aria-label="Workspace tools">
+            ${page === 'design' ? `<div class="tool-group">${modes.map(([key, label, graphic, short]) =>
+              compactIcon(`mode:${key}`, `${label} (${short})`, graphic, `aria-pressed="${mode === key}"`)).join('')}</div>
+              <div class="tool-group history-tools">${compactIcon('undo', 'Undo (⌘/Ctrl+Z)', 'undo-2', past.length ? '' : 'disabled')}${compactIcon('redo', 'Redo (⌘/Ctrl+Shift+Z)', 'redo-2', undone.length ? '' : 'disabled')}</div>
+              <div class="tool-group actions-tools">${compactIcon('duplicate', 'Duplicate selection', 'copy', selected.length ? '' : 'disabled')}${compactIcon('delete-shape', 'Delete selection', 'trash-2', selected.length ? '' : 'disabled')}</div>` :
+              `<div class="tool-group"><span class="toolbar-label">${icon(page === 'preview' ? 'eye' : 'waypoints')} ${page === 'preview' ? 'Preview mode' : 'Toolpath view'}</span>
+              ${page === 'preview' ? button('view:paths', 'Toolpaths', '', state.view === 'paths' ? 'mode-active' : 'subtle', `aria-pressed="${state.view === 'paths'}"`) +
+                button('view:stock', '3D stock', '', state.view === 'stock' ? 'mode-active' : 'subtle', `aria-pressed="${state.view === 'stock'}"`) : ''}</div>`}
+            <div class="tool-group zoom-tools">${compactIcon('zoom-out', 'Zoom out', 'minus')}
+              <span id="zoom-display">100%</span>${compactIcon('zoom-in', 'Zoom in', 'plus')}${compactIcon('fit', 'Fit stock and vectors', 'maximize')}</div>
+          </div>
+          <div id="stage" class="stage ${mode === 'pan' ? 'pan' : mode !== 'select' && page === 'design' ? 'draw' : ''}" aria-label="CNC workspace"></div>
+          <div class="stage-status"><span><i class="dot"></i>${project.shapes.length} vectors <span class="divider">·</span> ${activeCount} toolpaths</span>
+            <span id="workspace-hint">${workspaceHint(state)}</span>
+            <span id="position">X — &nbsp; Y —</span></div>
+        </div>
+        ${page === 'preview' ? previewControls(state) : project.shapes.length && page === 'design' ? legend() : ''}
+      </main>
+      <aside class="inspector" aria-label="${stageName} settings">${panel(state)}</aside>
+    </div>
+    <footer class="footer"><span>${icon('lock-keyhole')} Files stay on this device</span><span>${plan.blockers.length && activeCount ? `<i class="dot caution"></i> ${plan.blockers.length} job check${plan.blockers.length === 1 ? '' : 's'}` : ''}<span>OpenRoute 0.1</span></span></footer>`;
+}
+
+export function workspaceHint(state) {
+  if (state.page !== 'design') return state.page === 'preview' && state.view === 'stock' ? 'Approximate material removal' : 'Stock top • XY plane';
+  if (state.mode === 'polygon') return 'Click vertices · Enter to close · Esc to cancel';
+  if (state.mode === 'pan') return 'Drag to pan · Scroll to zoom';
+  if (state.mode !== 'select') return 'Drag on the stock to draw';
+  return 'Shift + click to select multiple';
+}
+
+function legend() {
+  return `<div class="legend"><span><i class="legend-line"></i> Design vector</span><span><i class="legend-selected"></i> Selected</span><span><i class="legend-origin"></i> Work origin</span></div>`;
+}
+
+function previewControls(state) {
+  return `<section class="playback" aria-label="Cut playback">
+    ${compactIcon('restart', 'Go to start', 'step-back')}
+    ${button('play', state.playing ? 'Pause' : 'Play', state.playing ? 'pause' : 'play', 'outline', state.plan.moves ? '' : 'disabled')}
+    <label class="slider"><span class="sr-only">Playback position</span><input id="playback-position" type="range" min="0" max="1000" value="${Math.round(state.fraction * 1000)}" ${state.plan.moves ? '' : 'disabled'}></label>
+    <span id="playback-label">${Math.round(state.fraction * 100)}%</span></section>`;
+}
+
+function panel(state) {
+  const tabs = state.page === 'design' ? [['job', 'Job setup'], ['vectors', 'Vectors']] :
+    state.page === 'toolpaths' ? [['operations', 'Operations'], ['tools', 'Tool library']] : [];
+  const active = state.page === 'design' ? state.designTab : state.camTab;
+  const tabBar = tabs.length ? `<div class="panel-tabs" aria-label="Settings view">${tabs.map(([key, label]) =>
+    `<button data-action="tab:${key}" class="${key === active ? 'selected-tab' : ''}" aria-pressed="${key === active}">${label}</button>`).join('')}</div>` : '';
+  return tabBar + (state.page === 'design' ? (active === 'job' ? jobPanel(state) : vectorsPanel(state)) :
+    state.page === 'toolpaths' ? (active === 'operations' ? operationsPanel(state) : toolPanel(state)) :
+    state.page === 'preview' ? previewPanel(state) : exportPanel(state));
+}
+
+function jobPanel({ project }) {
+  const s = project.stock, fits = s.width <= project.machine.width && s.height <= project.machine.height;
+  return section('Stock', `
+    ${input('Material label', 'stock.material', s.material)}
+    <div class="fields grid2">${num('Width (X)', 'stock.width', s.width)}${num('Length (Y)', 'stock.height', s.height)}</div>
+    <div class="fields grid2">${num('Thickness', 'stock.thickness', s.thickness)}${num('Clearance Z', 'stock.clearance', s.clearance)}</div>`,
+    icon('layers')) +
+    section('Work origin', `<p>The origin sets X and Y zero in the exported job. Z zero is at the stock top.</p>
+      ${select('XY zero', 'stock.origin', s.origin, [['lower-left', 'Lower left'], ['center', 'Stock center']])}`) +
+    section('Machine', `<div class="machine-card"><span class="machine-icon">${icon('cpu')}</span><div><strong>${MACHINE_TYPES.find(m => m.id === project.machine.post).label}</strong>
+        <small>${project.machine.width} × ${project.machine.height} mm work area</small></div>${compactIcon('settings', 'Edit machine', 'settings-2')}</div>
+      <div class="fit-note ${fits ? '' : 'warn'}">${icon(fits ? 'check' : 'triangle-alert')} ${fits ? 'Stock fits the work area' : 'Stock exceeds the work area'}</div>`) +
+    section('Keep-outs', `<p>Mark clamps and obstructions inside the stock.</p>
+      ${project.clamps.map(c => `<div class="list-row"><span class="row-icon">${icon('square')}</span><button data-action="clamp:${h(c.id)}">${h(c.name)}</button>${compactIcon(`remove-clamp:${h(c.id)}`, 'Delete keep-out', 'trash-2')}</div>`).join('')}
+      ${button('add-clamp', 'Add keep-out', 'plus', 'outline wide')}`);
+}
+
+function vectorsPanel({ project, selected }) {
+  const chosen = project.shapes.filter(s => selected.includes(s.id));
+  const focus = chosen.length === 1 ? chosen[0] : null;
+  const b = focus ? bounds(focus.points) : null;
+  return section('Drawing vectors', `<p>${chosen.length ? `${chosen.length} selected` : 'Select vectors on the canvas or in this list.'}</p>
+    <div class="item-list">${project.shapes.map(item => `<button class="vector-row ${selected.includes(item.id) ? 'item-current' : ''}" data-action="shape:${h(item.id)}" aria-pressed="${selected.includes(item.id)}">
+      ${icon(item.closed ? 'shapes' : 'minus')}<span>${h(item.name)}</span><small>${item.closed ? 'Closed' : 'Open'}</small></button>`).join('') || '<div class="empty-small">No vectors yet.</div>'}</div>`,
+    button('select-all', 'Select all', '', 'text-button', project.shapes.length ? '' : 'disabled')) +
+    (focus ? section('Vector properties', `${input('Name', 'shape.name', focus.name)}
+      <div class="fields grid2">${num('Left X', 'shape.left', b.left)}${num('Bottom Y', 'shape.bottom', b.bottom)}</div>
+      <div class="fields grid2">${num('Width', 'shape.width', b.width, 'mm', b.width === 0)}${num('Height', 'shape.height', b.height, 'mm', b.height === 0)}</div>`) : '') +
+    section('Vector files', button('save-svg', 'Export SVG', 'arrow-down-to-line', 'outline wide', project.shapes.length ? '' : 'disabled'));
+}
+
+function operationsPanel(state) {
+  const { project, operationId, plan, selected } = state;
+  const operation = project.operations.find(item => item.id === operationId);
+  const statuses = new Set(plan.operations.map(item => item.operation.id));
+  const enabledTotal = project.operations.filter(item => item.enabled).length;
+  return section('Cut order', `<p>${selected.length ? `${selected.length} selected vector${selected.length === 1 ? '' : 's'} available for the next toolpath.` : 'Select vectors on the canvas, then add a toolpath.'}</p>
+    ${project.operations.map(o => `<button class="vector-row ${o.id === operationId ? 'item-current' : ''}" data-action="operation:${h(o.id)}" aria-pressed="${o.id === operationId}">
+      <span style="color:${OPERATIONS[o.kind].color}">${icon(opsIcon[o.kind])}</span><span>${h(o.name)}</span><small>${o.enabled ? (statuses.has(o.id) ? 'Ready' : 'Check') : 'Off'}</small></button>`).join('') ||
+      '<div class="empty-small">There are no toolpaths in this job.</div>'}
+    ${button('add-operation', 'Add toolpath', 'plus', 'primary wide', project.shapes.length ? '' : 'disabled')}`) +
+    (operation ? operationForm(state, operation) : '') +
+    (enabledTotal && plan.blockers.length ? section('Job checks', checks(plan)) : '');
+}
+
+function operationForm(state, o) {
+  const index = state.project.operations.indexOf(o), p = 'operation.';
+  const toolOptions = state.project.tools.map(tool => [tool.id, tool.name]);
+  return section('Toolpath settings', `${input('Name', p + 'name', o.name)}
+    ${select('Tool', p + 'toolId', o.toolId, toolOptions)}
+    <div class="fields grid2">${num('Start depth', p + 'startDepth', o.startDepth)}${num(o.kind === 'vcarve' ? 'Max carve depth' : 'Cut depth', p + 'depth', o.depth)}</div>
+    ${o.kind === 'profile' ? select('Cut side', p + 'side', o.side, [['outside', 'Outside outline'], ['inside', 'Inside outline'], ['on', 'On line']]) +
+      `<label class="check-control"><input data-field="${p}tabs" type="checkbox" ${o.tabs ? 'checked' : ''}><span>Hold part with four tabs</span></label>` +
+      (o.tabs ? `<div class="fields grid2">${num('Tab width', p + 'tabWidth', o.tabWidth)}${num('Tab height', p + 'tabHeight', o.tabHeight)}</div>` : '') : ''}
+    <div class="operation-meta"><span>${o.shapeIds.length} assigned vectors</span>${button('assign', 'Use selection', '', 'text-button', state.selected.length ? '' : 'disabled')}${button('select-assigned', 'Select assigned', '', 'text-button', o.shapeIds.length ? '' : 'disabled')}</div>
+    <label class="check-control"><input data-field="${p}enabled" type="checkbox" ${o.enabled ? 'checked' : ''}><span>Include in export</span></label>
+    <div class="form-actions">${compactIcon('reorder:-1', 'Move toolpath earlier', 'arrow-up', index > 0 ? '' : 'disabled')}
+      ${compactIcon('reorder:1', 'Move toolpath later', 'arrow-down', index < state.project.operations.length - 1 ? '' : 'disabled')}
+      ${compactIcon('delete-operation', 'Delete toolpath', 'trash-2')}</div>`);
+}
+
+function toolPanel({ project }) {
+  return section('Tool library', `<p>Tool dimensions and feeds are shared by every operation that uses the tool. Set them for your stock and machine.</p>
+    ${project.tools.map(t => `<button class="vector-row" data-action="edit-tool:${h(t.id)}">${icon('drafting-compass')}<span>${h(t.name)}</span><small>${t.diameter} mm</small></button>`).join('')}
+    ${button('add-tool', 'Add tool', 'plus', 'outline wide')}`);
+}
+
+function checks(plan) {
+  if (!plan.blockers.length) return `<div class="fit-note">${icon('check')} Configured job checks pass</div>`;
+  return `<ul class="check-list">${plan.blockers.map(message => `<li>${icon('triangle-alert')}<span>${h(message)}</span></li>`).join('')}</ul>`;
+}
+
+function previewPanel(state) {
+  const { plan } = state, minutes = Math.ceil(plan.seconds / 60);
+  return section('Cut summary', `<div class="summary-grid">
+    <div><span>Toolpaths</span><strong>${plan.operations.length}</strong></div>
+    <div><span>Feed time</span><strong>${minutes} <small>min</small></strong></div>
+    </div><p>Estimated feed time excludes rapid moves, acceleration and tool changes.</p>
+    <div class="key-list">${plan.operations.map(item => `<div><i style="--key:${OPERATIONS[item.operation.kind].color}"></i><span>${h(item.operation.name)}</span></div>`).join('')}</div>
+    <label class="check-control"><input data-field="showRapids" type="checkbox" ${state.showRapids ? 'checked' : ''}><span>Show rapid moves in toolpath view</span></label>`) +
+    section('Job checks', checks(plan) + plan.notes.map(note => `<p>${h(note)}</p>`).join('')) +
+    section('Preview limits', '<p>3D stock is an approximation of the programmed cutter motion. It cannot verify fixturing, cutter reach, tool changes or your machine setup.</p>');
+}
+
+function exportPanel({ plan, project }) {
+  return section('Machine output', `<div class="machine-card"><span class="machine-icon">${icon('cpu')}</span><div>
+    <strong>${MACHINE_TYPES.find(m => m.id === project.machine.post).label}</strong><small>${project.machine.units === 'mm' ? 'Millimeters' : 'Inches'} · G54 · ${project.machine.spindle === 'manual' ? 'Manual spindle' : 'Controller spindle'}</small></div>
+    ${compactIcon('settings', 'Edit machine', 'settings-2')}</div><p>Each toolpath exports to its own file. Run them in the listed order with the specified tool.</p>`) +
+    section('Ready to review', checks(plan) + `<div class="key-list">${plan.operations.map((o, i) => `<div><span>${i + 1}.</span><span>${h(o.operation.name)}<small>${h(o.tool.name)}</small></span></div>`).join('')}</div>
+    ${plan.notes.map(note => `<p>${h(note)}</p>`).join('')}
+    ${button('review-export', 'Review G-code', 'arrow-down-to-line', 'primary wide', plan.blockers.length ? 'disabled' : '')}`);
+}
+
+export function scene(state, pathsMarkup, rapidMarkup, draftMarkup) {
+  const { project, selected, camera } = state;
+  const { stock } = project;
+  const x = stock.origin === 'center' ? stock.width / 2 : 0;
+  const y = stock.origin === 'center' ? -stock.height / 2 : 0;
+  const grid = stock.width > 1000 ? 50 : stock.width < 80 ? 5 : 10;
+  const out = (value, length) => Math.max(0, Math.min(length, value));
+  const extent = Math.max(stock.width, stock.height);
+  const snap = grid * 5;
+  const labelsX = Array.from({ length: Math.min(24, 1 + Math.floor(stock.width / snap)) }, (_, i) => i * snap);
+  const labelsY = Array.from({ length: Math.min(24, 1 + Math.floor(stock.height / snap)) }, (_, i) => i * snap);
+  const showPaths = state.page !== 'design';
+  return `<svg id="drawing" class="drawing" xmlns="http://www.w3.org/2000/svg" data-viewport="true"
+    viewBox="${camera.x} ${camera.y} ${camera.w} ${camera.h}" aria-label="Stock and vector canvas" role="img">
+    <defs><pattern id="minor-grid" width="${grid}" height="${grid}" patternUnits="userSpaceOnUse"><path d="M${grid} 0H0V${grid}" fill="none" stroke="#dce5e5" stroke-width="0.65" vector-effect="non-scaling-stroke"/></pattern>
+    <pattern id="major-grid" width="${snap}" height="${snap}" patternUnits="userSpaceOnUse"><rect width="${snap}" height="${snap}" fill="url(#minor-grid)"/><path d="M${snap} 0H0V${snap}" fill="none" stroke="#c6d5d6" stroke-width="0.75" vector-effect="non-scaling-stroke"/></pattern>
+    <pattern id="keep-out" width="4" height="4" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="4" height="4" fill="#fff4ed"/><path d="M0 0v4" stroke="#dd835f" stroke-width="1"/></pattern>
+    </defs>
+    <rect class="stock-shadow" x="0" y="${-stock.height}" width="${stock.width}" height="${stock.height}" rx="1.1" fill="#fbfdfd"/>
+    <rect class="stock-border" x="0" y="${-stock.height}" width="${stock.width}" height="${stock.height}" fill="url(#major-grid)"/>
+    <text class="axis-word" x="${stock.width}" y="${Math.max(extent * 0.055, 1)}" text-anchor="end" style="font-size:${extent * 0.022}px">X / mm</text>
+    <text class="axis-word" x="${-extent * 0.055}" y="${-stock.height - extent * 0.035}" style="font-size:${extent * 0.022}px">Y / mm</text>
+    <g class="axis-ticks" style="font-size:${extent * 0.02}px">
+      ${labelsX.slice(1).map(t => `<text x="${t}" y="${extent * 0.032}" text-anchor="middle">${round(out(t, stock.width) - x, 1)}</text>`).join('')}
+      ${labelsY.slice(1).map(t => `<text x="${-extent * 0.025}" y="${-t + extent * 0.007}" text-anchor="end">${round(out(t, stock.height) + y, 1)}</text>`).join('')}
+    </g>
+    <g class="stock-origin"><path d="M${x} ${y - extent * 0.037} V${y} H${x + extent * 0.037}"/><circle cx="${x}" cy="${y}" r="${extent * 0.008}"/><text x="${x - extent * 0.008}" y="${y + extent * 0.032}" style="font-size:${extent * 0.02}px" text-anchor="end">0,0</text></g>
+    ${project.clamps.map(c => `<rect class="clamp" x="${c.x}" y="${-c.y - c.height}" width="${c.width}" height="${c.height}" fill="url(#keep-out)"><title>${h(c.name)} (${c.z} mm high)</title></rect>`).join('')}
+    <g id="vectors" class="${showPaths ? 'underlay' : ''}">${project.shapes.map(v => {
+      const isSelected = selected.includes(v.id);
+      const named = ['tray', 'recess'].includes(v.id);
+      const d = pathData(v.points, v.closed);
+      return `<g data-vector="${h(v.id)}" class="vector ${isSelected ? 'chosen' : ''} ${named ? 'frame-vector' : ''}">
+        <path class="geometry" d="${d}"/>${state.page !== 'preview' && state.page !== 'export' ? `<path class="hit" d="${d}"><title>${h(v.name)}</title></path>` : ''}</g>`;
+    }).join('')}</g>
+    <g id="path-layer" class="path-layer">${pathsMarkup}</g><g id="rapid-layer">${rapidMarkup}</g>
+    <g id="draft-layer">${draftMarkup}</g>
+  </svg>`;
+}
+
+export function dialogBody(kind, state, data = {}) {
+  const { project } = state;
+  if (kind === 'settings') {
+    const m = project.machine;
+    return { title: 'Machine setup', description: 'Set the usable work envelope with the chosen stock, fixture and work zero. Design values remain in millimeters.',
+      body: `<div class="fields grid2">${select('Post processor', 'machine.post', m.post, MACHINE_TYPES.map(p => [p.id, p.label]))}
+        ${select('G-code units', 'machine.units', m.units, [['mm', 'Millimeters'], ['in', 'Inches']])}</div>
+        <div class="fields grid2">${num('Usable X', 'machine.width', m.width)}${num('Usable Y', 'machine.height', m.height)}
+        ${num('Z below stock top', 'machine.depth', m.depth)}${num('Z above stock top', 'machine.clearance', m.clearance)}
+        ${num('Maximum feed', 'machine.maxFeed', m.maxFeed, 'mm/min')}${num('Maximum spindle speed', 'machine.maxRPM', m.maxRPM, 'rpm')}</div>
+        ${select('Spindle control', 'machine.spindle', m.spindle, [['manual', 'Manually switched'], ['controlled', 'Controlled by G-code']])}
+        ${num('Controlled spindle start delay', 'machine.spinUp', m.spinUp, 's')}` };
+  }
+  if (kind === 'tool') {
+    const t = data.item, p = 'tool.';
+    return { title: 'Tool settings', description: 'Feed, plunge, stepdown and stepover values apply wherever this tool is used.',
+      body: `${input('Tool name', p + 'name', t.name)}${select('Type', p + 'kind', t.kind, [['flat', 'Flat end mill'], ['vbit', 'V-bit'], ['drill', 'Drill']])}
+      <div class="fields grid2">${num('Diameter', p + 'diameter', t.diameter)}${num('V-bit included angle', p + 'angle', t.angle, '°', t.kind !== 'vbit')}
+      ${num('Cut feed', p + 'feed', t.feed, 'mm/min')}${num('Plunge feed', p + 'plunge', t.plunge, 'mm/min')}
+      ${num('Stepdown', p + 'stepdown', t.stepdown)}${num('Stepover', p + 'stepover', t.stepover)}
+      ${num('Spindle speed', p + 'rpm', t.rpm, 'rpm')}</div>${button('delete-tool', 'Delete tool', 'trash-2', 'outline')}` };
+  }
+  if (kind === 'clamp') {
+    const c = data.item, p = 'clamp.';
+    return { title: 'Keep-out settings', description: 'Enter the clamp’s footprint from the stock’s lower-left corner. Height is measured from the stock top.',
+      body: `${input('Name', p + 'name', c.name)}<div class="fields grid2">${num('Left X', p + 'x', c.x)}${num('Bottom Y', p + 'y', c.y)}
+        ${num('Width', p + 'width', c.width)}${num('Length', p + 'height', c.height)}${num('Height above stock', p + 'z', c.z)}</div>` };
+  }
+  if (kind === 'operation') {
+    const choices = data.count ? '' : '<p class="modal-note">No vectors are selected. Choose a strategy now, then select and assign its vectors in the planner.</p>';
+    return { title: 'Add a toolpath', description: data.count ? `Apply a cutting strategy to ${data.count} selected vector${data.count === 1 ? '' : 's'}.` : 'Choose how the tool should cut.',
+      body: `${choices}<div class="strategy-list">${Object.entries(OPERATIONS).map(([key, o]) =>
+        `<button type="button" data-action="create-operation:${key}" class="strategy"><div class="strategy-icon" style="color:${o.color}">${icon(opsIcon[key])}</div><span><strong>${o.label}</strong><small>${o.description}</small></span>${icon('chevron-right')}</button>`).join('')}</div>` };
+  }
+  if (kind === 'new') return { title: 'Start a project', description: 'Starting a new job replaces the active draft. Use Save project to make a portable copy.',
+    body: `<div class="fields grid2">${button('blank-project', 'Blank job', 'plus', 'primary wide')}${button('demo-project', 'Sample tray', 'layers', 'outline wide')}</div>` };
+  if (kind === 'review') {
+    const selected = data.files[data.fileIndex];
+    return { title: 'Review machine files', description: 'Inspect the program in your controller before cutting. Confirm G54, tool, workholding, spindle and Z clearance. Output clears G92 offsets and tool length compensation.',
+      body: `${select('Toolpath file', 'review.file', String(data.fileIndex), data.files.map((f, index) => [String(index), f.name]))}
+        <pre class="gcode" tabindex="0" aria-label="Generated G-code">${h(selected.text)}</pre>
+        <label class="check-control"><input data-field="review.approved" type="checkbox" ${data.approved ? 'checked' : ''}><span>I checked these job settings for my machine.</span></label>
+        ${button('download-gcode', 'Download selected file', 'arrow-down-to-line', 'primary wide', data.approved ? '' : 'disabled')}` };
+  }
+  if (kind === 'open-project') return { title: 'Open saved project', description: `Open “${data.project.name}” as the active draft.`,
+    body: `<div class="fields grid2">${button('confirm-open-project', 'Open project', 'folder-open', 'primary wide')}${button('close-dialog', 'Cancel', '', 'outline wide')}</div>` };
+
+  return { title: 'Using OpenRoute', description: 'Start with your stock, then draw or import vectors and assign a cutting strategy.',
+    body: `<ol class="help-list"><li><strong>Design</strong><span>Draw by dragging, or import SVG and planar DXF geometry. Use the Vectors inspector for precise dimensions and position.</span></li>
+      <li><strong>Toolpaths</strong><span>Select one or more vectors, choose a strategy, and check tools, feeds, depths and cut order.</span></li>
+      <li><strong>Preview</strong><span>Play through cutter motion or inspect the approximate 3D stock.</span></li>
+      <li><strong>Export</strong><span>Choose a post processor, review the G-code, and save each operation for transfer to your controller.</span></li></ol>
+      <div class="shortcut-list"><kbd>V</kbd> Select <kbd>R</kbd> Rectangle <kbd>C</kbd> Circle <kbd>L</kbd> Line <kbd>P</kbd> Polygon <kbd>H</kbd> Pan <kbd>Esc</kbd> Cancel</div>` };
+}

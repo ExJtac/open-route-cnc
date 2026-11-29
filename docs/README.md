@@ -1,0 +1,52 @@
+# OpenRoute CNC
+
+OpenRoute is an Apache-2.0 workbench for drawing and routing parts on a three-axis CNC. The same interface runs from the standalone HTML file or a local development server. The application stores drafts in your browser and uses local files for import, project backups, and G-code export.
+
+**Alpha.** The browser workflow and CAM geometry are tested in software. Controller and machine behavior require independent verification before cutting.
+
+## Try the sample
+
+Open the HTML file from the [GitHub release](https://github.com/ExJtac/open-route-cnc/releases). The Contour tray example includes a recessed pocket, V-bit engraving, a variable-depth maker’s mark, and a profile held by four tabs.
+
+1. **Design.** Set stock, clearance, work origin, and machine envelope. Draw a rectangle, circle, line, or polygon. Drag vectors to move them, or use the Vectors panel for numeric position and dimensions. Shift-click to select multiple vectors.
+2. **Toolpaths.** Assign selected vectors, set cutting depth and tool, and put the operations in machining order. Use the tool library to set feed, plunge, stepdown, stepover, and spindle speed.
+3. **Preview.** Scrub programmed motion or inspect the approximate isometric stock. Feed time excludes travel, acceleration, dwell, and tool changes.
+4. **Export.** Choose Grbl 1.1 or LinuxCNC and millimeters or inches. Review the G-code and download each operation separately. Use the listed order, the correct tool, and a verified G54 with Z zero on the stock top. Output clears G92 offsets and tool length compensation. Confirm machine fit, cutter reach, workholding, spindle setup, and clearance in your controller before any live cut.
+
+Save **.oroute** to keep a portable project that includes the drawing, stock, workholding, settings, tools, and operation order. Open it to replace the current draft, or import an SVG or DXF to add to the draft.
+
+## Supported work
+
+| Area | Coverage |
+| --- | --- |
+| Design | Drag-to-draw primitives, polygon clicks, multi-selection, move, duplicate, delete, numeric bounds, undo and redo |
+| SVG | Planar paths, lines, polylines, polygons, rectangles, circles, and ellipses with transforms. SVG export preserves scale and writes project centerlines and outlines. Convert text and symbols to paths before import. Styles that hide or clip geometry require flattening. |
+| DXF | ASCII DXF model-space lines, circular arcs, circles, and planar polylines, including bulges. Unitless files use millimeters. Unsupported entity types stop import. |
+| Profile | On-line, inside, and outside tool-center paths with optional four tabs. Offset profiles account for nested outlines and order inner outlines before outer ones. |
+| Pocket | Flat-end-mill raster clearing with a boundary finish and island preservation. Cutter radius limits what can be cleared near narrow features and inside corners. |
+| Engrave and drill | Fixed-depth line engraving and peck drilling at selected vector bounding-box centers. |
+| V-carve | Variable-depth toolpaths for strictly convex polygons of up to 48 vertices. The outline must fit within the selected V-bit width and configured maximum depth. |
+| Workholding | Rectangular keep-outs inside the stock, cutter-sweep checks for those regions, and clearance checks against their entered heights. |
+| Posts | Individual files for Grbl 1.1 and LinuxCNC. Manual or controller-driven spindle. Intended for standard three-axis routers. [Grbl G-code reference](https://github.com/gnea/grbl#grbl-v11-features), [LinuxCNC G-code reference](https://www.linuxcnc.org/docs/html/gcode.html) |
+
+Design dimensions are millimeters. Curves are tessellated for machining. Closed vectors retain their closure, and the cutter compensation engine works on a 0.001 mm integer grid. Stock preview samples the cutter path on a raster, so details smaller than a cell are approximate. Start depth below the stock top assumes the material above that plane has already been cleared. Machine control, rotary axes, arbitrary nonconvex V-carving, 3D relief machining, production nesting, and Vectric project compatibility are outside this release.
+
+## Develop
+
+Use Node 22.12 or later. The package lock records the npm 10.9.7 dependency tree.
+
+```sh
+npm ci
+npm run dev
+```
+
+```sh
+npm test
+npm run build
+npx playwright install chromium
+npm run test:browser
+```
+
+The build prints its temporary output path. Use `npm run preview` to serve that build or open its `index.html` directly. Browser tests exercise rendering, editing, persistence, import, 3D preview, export, mobile layout, and launching the standalone HTML with network access disabled.
+
+[Apache-2.0 license](../LICENSE). The standalone application embeds the licenses and notices for its runtime dependencies. The [Clipper notice](CLIPPER-NOTICE.md) covers the bundled polygon offset code.
