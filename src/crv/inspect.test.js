@@ -3,6 +3,7 @@ import test from 'node:test';
 import { arrayBuffer, fixtureCrv } from './fixture.js';
 import { readCompound } from './compound.js';
 import { inspectCrv } from './inspect.js';
+import { bounds } from '../geometry.js';
 
 test('CRV inspector reads native version, stock, preview and stream presence', () => {
   const facts = inspectCrv(arrayBuffer(fixtureCrv()));
@@ -11,7 +12,39 @@ test('CRV inspector reads native version, stock, preview and stream presence', (
   assert.deepEqual(facts.material, { width: 230, height: 160, thickness: 12.75, sourceUnits: 'mm' });
   assert.equal(facts.hasVectors, true);
   assert.equal(facts.hasStoredToolpaths, true);
+  assert.equal(facts.editable, null);
   assert.equal(new TextDecoder().decode(facts.preview.subarray(0, 6)), 'GIF89a');
+});
+
+test('native CRV recovers connected editable lines and arcs at stock scale', () => {
+  const facts = inspectCrv(arrayBuffer(fixtureCrv({ contours: {} })));
+  const { shapes, skipped } = facts.editable;
+  assert.equal(skipped, 1);
+  assert.equal(shapes.length, 2);
+  assert.equal(shapes[0].name, 'Parts · 1');
+  assert.equal(shapes[0].closed, true);
+  assert.ok(shapes[0].points.length > 4);
+  assert.ok(Math.abs(bounds(shapes[0].points).bottom - (20 - 10 * Math.SQRT2)) < 0.03);
+  assert.deepEqual(shapes[1].points, [{ x: 45, y: 20 }, { x: 55, y: 20 }]);
+  assert.equal(shapes[1].closed, false);
+  const inches = inspectCrv(arrayBuffer(fixtureCrv({ inches: true, contours: { outsideStock: true } })));
+  assert.equal(inches.editable.shapes.length, 1);
+  assert.ok(Math.abs(bounds(inches.editable.shapes[0].points).right - 30) < 1e-10);
+  assert.equal(inches.editable.skipped, 2);
+});
+
+test('native CRV leaves ambiguous sheets, nested contours and wrong owners outside the drawing', () => {
+  for (const option of ['unknownFirst', 'wrongOwner']) {
+    const facts = inspectCrv(arrayBuffer(fixtureCrv({ contours: { [option]: true } })));
+    assert.deepEqual(facts.editable, { shapes: [], skipped: 3 });
+    assert.ok(facts.material && facts.preview);
+  }
+  const multiple = inspectCrv(arrayBuffer(fixtureCrv({ contours: { multiSheet: true } })));
+  assert.equal(multiple.editable, null);
+  assert.ok(multiple.material && multiple.preview);
+  const gap = inspectCrv(arrayBuffer(fixtureCrv({ contours: { gap: true } })));
+  assert.deepEqual(gap.editable.shapes.map(shape => shape.name), ['Parts · 2']);
+  assert.equal(gap.editable.skipped, 2);
 });
 
 test('native inch stock converts to millimeters and unsupported material stays unverified', () => {

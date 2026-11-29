@@ -287,3 +287,38 @@ test('native CRV inspection shows the stored image and can transfer stock into a
   await expect(page.getByRole('status')).toContainText('Choose a Vectric .crv file');
   await expect(page.getByLabel('Project name')).toHaveValue('Fixture');
 });
+
+test('native CRV contours become editable vectors and produce a fresh reviewed program', async ({ page }) => {
+  const { fixtureCrv } = await import('./crv/fixture.js');
+  await page.goto('/');
+  await page.locator('#file-picker').setInputFiles({ name: 'Imported.crv', mimeType: 'application/octet-stream',
+    buffer: fixtureCrv({ contours: {} }) });
+  const modal = page.getByRole('dialog', { name: 'Vectric project inspection' });
+  await expect(modal.getByText('2 editable contours available.', { exact: false })).toBeVisible();
+  await expect(modal.getByText('1 source object requires SVG or DXF transfer.', { exact: false })).toBeVisible();
+  await modal.getByRole('button', { name: 'Import editable contours' }).click();
+  await expect(page.getByLabel('Project name')).toHaveValue('Imported');
+  await expect(stage(page).locator('[data-vector]')).toHaveCount(2);
+  await page.getByRole('button', { name: 'Vectors', exact: true }).click();
+  await page.getByRole('button', { name: 'Parts · 1 Closed' }).click();
+  await expect(page.getByLabel('Left X', { exact: true })).toHaveValue('10');
+  await page.getByLabel('Left X', { exact: true }).fill('12');
+  await page.getByLabel('Left X', { exact: true }).press('Tab');
+  await expect(page.getByLabel('Left X', { exact: true })).toHaveValue('12');
+
+  await step(page, 'Toolpaths').click();
+  await page.getByRole('button', { name: 'Add toolpath' }).click();
+  await page.getByRole('button', { name: /Profile Follow an edge/ }).click();
+  await expect(page.getByRole('button', { name: 'Profile Ready' })).toBeVisible();
+  await step(page, 'Preview').click();
+  await expect(page.locator('#preview-error')).toBeHidden();
+  await step(page, 'Export').click();
+  await page.getByRole('button', { name: 'Review G-code' }).click();
+  await expect(page.getByLabel('Generated G-code')).toContainText('G1 Z-2.0000');
+  await page.getByLabel('I checked these job settings for my machine.').check();
+  const download = page.waitForEvent('download');
+  await page.getByRole('button', { name: 'Download selected file' }).click();
+  const file = await download;
+  expect(file.suggestedFilename()).toBe('imported-01-profile.nc');
+  expect(await readFile(await file.path(), 'utf8')).toMatch(/G1 Z-2\.0000 F150\.00/);
+});

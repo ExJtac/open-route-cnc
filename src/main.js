@@ -233,15 +233,19 @@ function action(command, event) {
       state.mode = 'select';
       render();
       return;
-    case 'crv-stock': {
-      const { material, filename } = state.modal.data;
-      if (!material) return;
-      const blank = newProject();
-      blank.name = filename.replace(/\.crv$/i, '').replace(/[\x00-\x1f]/g, ' ').trim().slice(0, 100) || 'Vectric stock';
+    case 'crv-stock':
+    case 'crv-contours': {
+      const { material, editable, filename } = state.modal.data;
+      const contours = name === 'crv-contours' ? editable?.shapes : [];
+      if (!material || !contours) return;
+      const job = newProject();
+      job.name = filename.replace(/\.crv$/i, '').replace(/[\x00-\x1f]/g, ' ').trim().slice(0, 100) || 'Vectric import';
       const { width, height, thickness } = material;
-      blank.stock = { ...blank.stock, width, height, thickness };
-      changeProject(blank);
-      message('Started a blank job with the Vectric stock dimensions.');
+      job.stock = { ...job.stock, width, height, thickness };
+      job.shapes = contours.map(vector => shape(vector.name, vector.points, vector.closed));
+      changeProject(job);
+      message(contours.length ? `Imported ${contours.length} editable contours. Add toolpaths to prepare this job for cutting.` :
+        'Started a blank job with the Vectric stock dimensions.');
       return;
     }
     case 'confirm-open-project': changeProject(state.modal.data.project); message('Project opened.'); return;

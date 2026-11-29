@@ -1,6 +1,6 @@
 import SvgPath from 'svgpath';
 import DxfParser from 'dxf-parser';
-import { arc, CURVE_TOLERANCE, dist, MAX_VERTICES, pt, round } from './geometry.js';
+import { arc, bulgeArc, CURVE_TOLERANCE, dist, MAX_VERTICES, pt, round } from './geometry.js';
 import { MAX_PROJECT_POINTS, MAX_SHAPES, shape } from './project.js';
 
 export const MAX_FILE_BYTES = 2 * 1024 * 1024;
@@ -193,17 +193,6 @@ export function importSvg(source) {
 }
 
 const dxfUnits = { 0: 1, 1: 25.4, 2: 304.8, 4: 1, 5: 10, 6: 1000, 13: 0.001 };
-
-function bulgeArc(a, b, bulge) {
-  if (Math.abs(bulge) < 0.000001) return [a, b];
-  const length = dist(a, b);
-  if (length < 0.001) throw new Error('A DXF arc has coincident endpoints.');
-  const offset = length * (1 - bulge * bulge) / (4 * bulge);
-  const center = pt((a.x + b.x) / 2 - (b.y - a.y) * offset / length,
-    (a.y + b.y) / 2 + (b.x - a.x) * offset / length);
-  const radius = dist(a, center);
-  return arc(center.x, center.y, radius, radius, Math.atan2(a.y - center.y, a.x - center.x), 4 * Math.atan(bulge));
-}
 
 export function importDxf(source) {
   const supported = new Set(['LINE', 'CIRCLE', 'ARC', 'LWPOLYLINE', 'POLYLINE']);

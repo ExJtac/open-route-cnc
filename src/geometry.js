@@ -38,6 +38,18 @@ export function arc(cx, cy, rx, ry, from = 0, sweep = Math.PI * 2, tolerance = C
   });
 }
 
+export function bulgeArc(a, b, bulge) {
+  if (Math.abs(bulge) < 0.000001) return [a, b];
+  const length = dist(a, b);
+  if (length < 0.001) throw new Error('An arc has coincident endpoints.');
+  const offset = length * (1 - bulge * bulge) / (4 * bulge);
+  const center = pt((a.x + b.x) / 2 - (b.y - a.y) * offset / length,
+    (a.y + b.y) / 2 + (b.x - a.x) * offset / length);
+  const radius = dist(a, center);
+  if (!Number.isFinite(radius)) throw new Error('An arc exceeds the supported radius.');
+  return arc(center.x, center.y, radius, radius, Math.atan2(a.y - center.y, a.x - center.x), 4 * Math.atan(bulge));
+}
+
 export function rectangle(x, y, width, height, radius = 0) {
   const r = Math.min(radius, width / 2, height / 2);
   if (r <= 0) return [pt(x, y), pt(x + width, y), pt(x + width, y + height), pt(x, y + height)];

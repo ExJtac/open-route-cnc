@@ -1,4 +1,5 @@
-import { readCompound } from './compound.js';
+import { MAX_CFB_BYTES, readCompound } from './compound.js';
+import { readEditableContours } from './contours.js';
 
 function readIdentity(bytes) {
   if (!bytes || bytes.length < 12 || bytes[0] !== 1 || bytes[1] || bytes[2] || bytes[3]) {
@@ -53,6 +54,8 @@ export function inspectCrv(buffer) {
   const identity = readIdentity(compound.read('VersionData/Version', 2048));
   const material = readMaterial(compound.read('VectorData/MaterialSize', 8192), identity.version);
   const preview = readPreview(compound.read('PreviewData/Preview2D_GIF', 512 * 1024));
-  return { ...identity, material, preview, hasVectors: compound.paths.includes('VectorData/2dDataV2'),
+  const vectorPath = 'VectorData/2dDataV2';
+  const editable = material ? readEditableContours(compound.read(vectorPath, MAX_CFB_BYTES), material) : null;
+  return { ...identity, material, preview, editable, hasVectors: compound.paths.includes(vectorPath),
     hasStoredToolpaths: compound.paths.includes('Toolpaths/ToolpathData') };
 }

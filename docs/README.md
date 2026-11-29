@@ -48,11 +48,13 @@ Import lettering converted to closed SVG paths and select the outer outlines and
 
 Use **Raster (complex)** to apply a maximum depth to wide regions and preserve holes even when the outline cannot fit the full V profile. The depth is limited by the entered maximum and tool diameter. Sampling distance and tool stepover determine how closely the raster approaches corners and flat areas. Overlapping, touching, or self-crossing outlines need cleanup before carving.
 
-## Inspect a native Vectric project
+## Open a native Vectric project
 
-Choose a **.crv** file up to 16 MB from **Open**. OpenRoute reads the native compound document locally and shows the application version, embedded drawing preview, and stock dimensions for verified V12.0 material records. Choose **Start job with this stock** to make a blank OpenRoute project from those dimensions. Editable geometry and stored toolpaths remain in the source file. Export SVG or DXF from Vectric to transfer geometry, then regenerate toolpaths in OpenRoute.
+Choose a **.crv** file up to 16 MB from **Open**. OpenRoute reads it locally and shows the application version, embedded drawing preview, and stock dimensions for verified V12.0 material records. Choose **Import editable contours** when available to start a new job with line and circular-arc contours from a supported single-sheet layout. **Start job with this stock** opens a blank job with those dimensions.
 
-Read-only inspection was checked against Vectric's public [V-carved sign](https://www.vectric.com/vectric-community/free-projects/free-trial-projects/create-a-v-carved-sign/), [simple sign](https://www.vectric.com/vectric-community/free-projects/free-trial-projects/create-a-simple-sign-it/), and [profile toolpath](https://www.vectric.com/vectric-community/free-projects/free-trial-projects/import-vectors-and-create-profile-toolpaths/) samples. They cover both inch and metric stock. The shipped drawing preview is shown as a raster image.
+Compare the editable drawing with the source preview before assigning toolpaths. Use SVG or DXF to transfer geometry outside the verified layouts, including groups, live text, and multi-sheet drawings. Recreate any saved toolpaths in OpenRoute.
+
+Editable import was checked against Vectric's public [V-carved sign](https://www.vectric.com/vectric-community/free-projects/free-trial-projects/create-a-v-carved-sign/) and [simple sign](https://www.vectric.com/vectric-community/free-projects/free-trial-projects/create-a-simple-sign-it/) projects. The metric [profile toolpath sample](https://www.vectric.com/vectric-community/free-projects/free-trial-projects/import-vectors-and-create-profile-toolpaths/) opens in inspection mode because it has multiple sheets.
 
 ## Nest parts on a sheet
 
@@ -79,7 +81,7 @@ Choose **LinuxCNC** or **Mach3 Mill** and configure a non-wrapping A axis about 
 
 ## Develop
 
-Keep OpenRoute's source public on GitHub under the project license. Commit publishable source and tests together. Keep credentials, customer files, proprietary projects, and local build artifacts out of the repository.
+Keep OpenRoute's latest intended source public on GitHub under the project license. Use one checkout and commit publishable source and tests together. Keep credentials, customer files, proprietary projects, and local build artifacts out of the repository. Keep Bidlark and its data in its private repository.
 
 Use Node 22.12 or later. The package lock records the npm 10.9.7 dependency tree.
 
