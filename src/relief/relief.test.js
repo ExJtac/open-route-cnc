@@ -1,0 +1,127 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { planJob } from '../cam.js';
+import { newProject, reliefDemoProject, encodeProject, validateProject } from '../project.js';
+import { outputFiles } from '../post.js';
+import { importStl } from './model.js';
+import { prepareSurface, SURFACE_MARGIN } from './surface.js';
+
+const close = (actual, expected, tolerance = 0.002) => assert.ok(Math.abs(actual - expected) < tolerance, `${actual} is not within ${tolerance} of ${expected}`);
+const rampFaces = [
+  [0, 0, 0, 1, 0, 1, 1, 1, 1],
+  [0, 0, 0, 1, 1, 1, 0, 1, 0],
+];
+const rampModel = ({ topDepth = 0.5 } = {}) => ({ name: 'Ramp', x: 10, y: 10, width: 20, aspect: 1, topDepth, depth: 8, facets: rampFaces });
+const stock = newProject().stock;
+const asciiStl = faces => {
+  const text = ['solid test', ...faces.flatMap(f => ['facet normal 0 0 1', 'outer loop',
+    ...[0, 3, 6].map(i => `vertex ${f.slice(i, i + 3).join(' ')}`), 'endloop', 'endfacet']), 'endsolid test'].join('\n');
+  return new TextEncoder().encode(text).buffer;
+};
+
+test('STL scale and placement retain bounds, accept a binary solid header, and reject malformed files', () => {
+  const triangles = rampFaces.map(face => face.map((v, i) => (v * [40, 20, 6][i % 3]) - 10));
+  const ascii = importStl(asciiStl(triangles), 'relief.stl', stock);
+  assert.equal(ascii.width, 40);
+  assert.equal(ascii.aspect, 0.5);
+  assert.equal(ascii.depth, 6);
+  const binary = new Uint8Array(84 + triangles.length * 50);
+  binary.set(new TextEncoder().encode('solid binary example'));
+  const view = new DataView(binary.buffer);
+  view.setUint32(80, triangles.length, true);
+  triangles.forEach((face, i) => face.forEach((value, j) => view.setFloat32(96 + i * 50 + j * 4, value, true)));
+  assert.deepEqual(importStl(binary.buffer, 'relief.stl', stock), ascii);
+  view.setFloat32(96, NaN, true);
+  assert.throws(() => importStl(binary.buffer, 'bad.stl', stock), /non-finite coordinate/);
+  assert.throws(() => importStl(asciiStl([]), 'empty.stl', stock), /no triangles/);
+  assert.throws(() => importStl(asciiStl([[0, 0, 0, 1, 1, 0, 0, 0, 1]]), 'wall.stl', stock), /no surface visible/);
+});
+
+test('the upper projection finds the highest face regardless of winding or an underlying shell', () => {
+  const top = rampModel();
+  const lower = rampFaces.map(([ax, ay, az, bx, by, bz, cx, cy, cz]) =>
+    [ax, ay, az * 0.5, cx, cy, cz * 0.5, bx, by, bz * 0.5]);
+  top.facets = [...rampFaces, ...lower];
+  const surface = prepareSurface(top);
+  close(surface.heightAt(20, 20), -4.5);
+  assert.equal(surface.heightAt(0, 0), null);
+  assert.equal(surface.floor, -8.5);
+});
+
+test('continuous flat and ball compensation match an analytical plane on both raster axes', () => {
+  const surface = prepareSurface(rampModel());
+  const radius = 2;
+  const slope = 0.4;
+  const zAt = x => -8.5 + slope * (x - 10);
+  const cases = [
+    [{ x: 17, y: 17 }, { x: 21, y: 17 }, 21],
+    [{ x: 20, y: 15 }, { x: 20, y: 25 }, 20],
+  ];
+  for (const [a, b, x] of cases) {
+    const flat = surface.sweptHeight(a, b, radius, false, () => {});
+    const ball = surface.sweptHeight(a, b, radius, true, () => {});
+    close(flat, zAt(x) + slope * radius + SURFACE_MARGIN);
+    close(ball, zAt(x) + radius * (Math.hypot(1, slope) - 1) + SURFACE_MARGIN);
+    assert.ok(ball < flat);
+  }
+});
+
+test('a feature between cut samples participates in the cutter sweep even when both endpoints miss it', () => {
+  const model = rampModel({ topDepth: 0 });
+  model.facets = [[0.44, 0.42, 0, 0.56, 0.42, 0, 0.5, 0.5, 1]];
+  const surface = prepareSurface(model);
+  const a = { x: 13, y: 20 }, b = { x: 27, y: 20 };
+  for (const ball of [false, true]) {
+    const maximum = surface.sweptHeight(a, b, 0.75, ball, () => {});
+    assert.ok(maximum > -0.01);
+    assert.ok(surface.sweptHeight(a, a, 0.75, ball, () => {}) < -7);
+    assert.ok(surface.sweptHeight(b, b, 0.75, ball, () => {}) < -7);
+  }
+});
+
+test('sample relief routes rough and finish, leaves stock for finishing, and posts variable Z', () => {
+  const project = reliefDemoProject();
+  const roundTrip = validateProject(JSON.parse(encodeProject(project)));
+  assert.deepEqual(roundTrip, validateProject(project));
+  const plan = planJob(roundTrip);
+  assert.deepEqual(plan.blockers, []);
+  assert.deepEqual(plan.operations.map(op => op.tool.kind), ['flat', 'ball']);
+  const [rough, finish] = plan.operations;
+  const deepest = path => path.moves.reduce((min, move) => Math.min(min, move.z), 0);
+  close(deepest(rough) - deepest(finish), 0.3);
+  assert.ok(finish.moves.some((move, i) => {
+    const prior = finish.moves[i - 1];
+    return move.type === 'cut' && prior?.type === 'cut' && move.z !== prior.z && move.y !== prior.y;
+  }));
+  assert.ok(finish.moves.every(move => move.type !== 'rapid' || move.z === project.stock.clearance));
+  const files = outputFiles(plan);
+  assert.match(files[1].text, /G1 X[\d.]+ Y[\d.]+ Z-[\d.]+ F[\d.]+/);
+});
+
+test('relief tool type, stock depth, margin, and clamp violations disable export', () => {
+  const wrongTool = reliefDemoProject();
+  wrongTool.operations[1].toolId = 'flat-3';
+  assert.match(planJob(wrongTool).blockers.join(), /tool type/);
+  const shallowStock = reliefDemoProject();
+  shallowStock.stock.thickness = 3;
+  assert.match(planJob(shallowStock).blockers.join(), /stock thickness/);
+  const largeMargin = reliefDemoProject();
+  largeMargin.operations[0].margin = 20;
+  assert.match(planJob(largeMargin).blockers.join(), /margin and cutter do not fit/);
+  const clamp = reliefDemoProject();
+  clamp.clamps.push({ id: 'fixture', name: 'Test clamp', x: 12, y: 12, z: 3, width: 8, height: 8 });
+  const blocked = planJob(clamp);
+  assert.match(blocked.blockers.join(), /intersect Test clamp/);
+  assert.throws(() => outputFiles(blocked), /Resolve all toolpath checks/);
+});
+
+test('legacy version 1 projects load without a relief and retain 2D operations', () => {
+  const fixture = newProject();
+  fixture.version = 1;
+  delete fixture.relief;
+  delete fixture.machine.mach3Dwell;
+  const result = validateProject(fixture);
+  assert.equal(result.version, 2);
+  assert.equal(result.relief, null);
+  assert.equal(result.machine.mach3Dwell, 's');
+});

@@ -110,3 +110,76 @@ test('the production HTML opens directly with network disabled', async ({ page, 
   await expect(stage(page).locator('[data-vector]')).toHaveCount(10);
   expect(errors).toEqual([]);
 });
+
+test('sample relief displays a target and machined stock, then exports varying-Z finishing for MASSO', async ({ page }) => {
+  const errors = [];
+  page.on('pageerror', error => errors.push(error.message));
+  await page.goto('/');
+  await page.getByRole('button', { name: 'New', exact: true }).click();
+  await page.getByRole('button', { name: 'Sample relief' }).click();
+  await expect(page.getByLabel('Project name')).toHaveValue('Dune relief');
+  await expect(page.locator('svg .relief-footprint')).toHaveCount(1);
+  await page.getByRole('button', { name: 'Preview target relief' }).click();
+  await expect(page.getByLabel('Target relief surface')).toBeVisible();
+  await expect(page.locator('#preview-error')).toBeHidden();
+  await page.getByRole('button', { name: '3D stock', exact: true }).click();
+  await expect(page.getByLabel('Approximate isometric stock removal')).toBeVisible();
+  await expect(page.locator('#preview-error')).toBeHidden();
+  await step(page, 'Toolpaths').click();
+  await expect(page.getByRole('button', { name: '3D roughing Ready' })).toBeVisible();
+  await expect(page.getByRole('button', { name: '3D finishing Ready' })).toBeVisible();
+  await page.getByRole('button', { name: '3D finishing Ready' }).click();
+  await expect(page.getByLabel('Raster direction')).toHaveValue('y');
+  await expect(page.getByLabel('Tool', { exact: true })).toHaveValue('ball-3');
+
+  await page.getByRole('button', { name: 'Machine setup' }).click();
+  await page.getByLabel('Post processor').selectOption('masso');
+  await page.getByLabel('Spindle control').selectOption('controlled');
+  await page.getByLabel('Controlled spindle start delay').fill('1.25');
+  await page.getByRole('button', { name: 'Apply settings' }).click();
+  await step(page, 'Export').click();
+  await page.getByRole('button', { name: 'Review G-code' }).click();
+  await page.getByLabel('Toolpath file').selectOption('1');
+  await expect(page.getByLabel('Generated G-code')).toContainText('G4 P1250');
+  await expect(page.getByLabel('Generated G-code')).toContainText('M30');
+  await expect(page.getByLabel('Generated G-code')).not.toContainText('G49');
+  await page.getByLabel('I checked these job settings for my machine.').check();
+  const download = page.waitForEvent('download');
+  await page.getByRole('button', { name: 'Download selected file' }).click();
+  const file = await download;
+  expect(file.suggestedFilename()).toBe('dune-relief-02-3d-finishing.nc');
+  const code = await readFile(await file.path(), 'utf8');
+  const depths = new Set([...code.matchAll(/^G1 X[^\n]+Z(-\d+\.\d+) F/gm)].map(match => match[1]));
+  expect(depths.size).toBeGreaterThan(20);
+  expect(errors).toEqual([]);
+});
+
+test('an imported STL creates a relief, can be machined without vectors, and survives an invalid replacement', async ({ page }) => {
+  await page.goto('/');
+  await page.getByRole('button', { name: 'New', exact: true }).click();
+  await page.getByRole('button', { name: 'Blank job' }).click();
+  const vertices = [
+    [[0, 0, 0], [20, 0, 4], [20, 10, 4]],
+    [[0, 0, 0], [20, 10, 4], [0, 10, 0]],
+  ];
+  const stl = ['solid Ramp', ...vertices.flatMap(face => [
+    'facet normal 0 0 1', 'outer loop', ...face.map(v => `vertex ${v.join(' ')}`), 'endloop', 'endfacet',
+  ]), 'endsolid Ramp'].join('\n');
+  const picker = page.locator('#file-picker');
+  await picker.setInputFiles({ name: 'Ramp.stl', mimeType: 'model/stl', buffer: Buffer.from(stl) });
+  await expect(page.getByLabel('Model name')).toHaveValue('Ramp');
+  await expect(page.getByLabel('Width', { exact: true })).toHaveValue('20');
+  await expect(page.getByLabel('Length', { exact: true })).toHaveValue('10');
+  await expect(page.getByLabel('Relief depth', { exact: true })).toHaveValue('4');
+  await picker.setInputFiles({ name: 'Broken.stl', mimeType: 'model/stl', buffer: Buffer.from('solid Broken') });
+  await expect(page.getByRole('status')).toContainText('Invalid ASCII STL end of solid');
+  await expect(page.getByLabel('Model name')).toHaveValue('Ramp');
+  await step(page, 'Toolpaths').click();
+  await page.getByRole('button', { name: 'Add toolpath' }).click();
+  await page.getByRole('button', { name: /3D roughing Clear a relief/ }).click();
+  await expect(page.getByRole('button', { name: '3D roughing Ready' })).toBeVisible();
+  await page.reload();
+  await expect(page.locator('svg .relief-footprint')).toHaveCount(1);
+  await step(page, 'Toolpaths').click();
+  await expect(page.getByRole('button', { name: '3D roughing Ready' })).toBeVisible();
+});

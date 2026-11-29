@@ -1,6 +1,9 @@
 import { bounds, pathData, round } from './geometry.js';
 import { icon } from './icons.js';
-import { OPERATIONS } from './project.js';
+import { OPERATIONS, usesRelief } from './project.js';
+import { modelBounds } from './relief/model.js';
+import { reliefRegion } from './relief/toolpath.js';
+import { version } from '../package.json';
 import { MACHINE_TYPES, toolLengthInstruction } from './post.js';
 
 export const escapeHtml = value => String(value).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
@@ -9,12 +12,12 @@ export const button = (action, text, graphic, classes = '', extra = '') =>
   `<button type="button" class="button ${classes}" data-action="${action}" ${extra}>${graphic ? icon(graphic) : ''}${text ? `<span>${text}</span>` : ''}</button>`;
 const field = (label, body) => `<label class="field"><span>${label}</span>${body}</label>`;
 export const input = (label, name, value, options = {}) => field(label, `<span class="input-wrap"><input aria-label="${h(label)}" data-field="${h(name)}" value="${h(value)}" type="${options.number ? 'number' : 'text'}" ${options.number ? 'step="any"' : 'maxlength="100"'} ${options.disabled ? 'disabled' : ''}>${options.unit ? `<small aria-hidden="true">${options.unit}</small>` : ''}</span>`);
-const select = (label, name, value, choices) => field(label, `<select data-field="${h(name)}">${choices.map(([key, title]) => `<option value="${h(key)}" ${value === key ? 'selected' : ''}>${h(title)}</option>`).join('')}</select>`);
+const select = (label, name, value, choices) => field(label, `<select aria-label="${h(label)}" data-field="${h(name)}">${choices.map(([key, title]) => `<option value="${h(key)}" ${value === key ? 'selected' : ''}>${h(title)}</option>`).join('')}</select>`);
 const section = (title, body, action = '') => `<section class="inspector-section"><div class="section-heading"><h3>${title}</h3>${action}</div>${body}</section>`;
 const compactIcon = (action, label, graphic, extra = '') =>
   button(action, '', graphic, 'icon-button', `aria-label="${label}" title="${label}" ${extra}`);
 const num = (label, key, value, unit = 'mm', disabled = false) => input(label, key, round(value), { number: true, unit, disabled });
-const opsIcon = { profile: 'square', pocket: 'layers', engrave: 'pencil', drill: 'crosshair', vcarve: 'drafting-compass' };
+const opsIcon = { profile: 'square', pocket: 'layers', engrave: 'pencil', drill: 'crosshair', vcarve: 'drafting-compass', rough3d: 'layers', finish3d: 'box' };
 
 const steps = [
   ['design', 'Design', 'drafting-compass'],
@@ -55,7 +58,7 @@ export function shell(state) {
         <header class="editor-header">
           <div><div class="breadcrumb">Workspace ${icon('chevron-right')} ${stageName}</div><h1>${{ design: 'Design workspace', toolpaths: 'Toolpath planner', preview: 'Cut preview', export: 'Export job' }[page]}</h1></div>
           <div class="editor-actions">
-            ${page === 'design' ? button('open', 'Import vectors', 'upload', 'outline') + button('page:toolpaths', 'Toolpaths', 'arrow-right', 'primary forward') :
+            ${page === 'design' ? button('open', 'Import file', 'upload', 'outline') + button('page:toolpaths', 'Toolpaths', 'arrow-right', 'primary forward') :
               page === 'toolpaths' ? button('page:preview', 'Preview cuts', 'arrow-right', 'primary forward') :
               page === 'preview' ? button('page:export', 'Review export', 'arrow-right', 'primary forward') :
               button('page:preview', 'Back to preview', 'arrow-left', 'outline')}
@@ -69,23 +72,25 @@ export function shell(state) {
               <div class="tool-group actions-tools">${compactIcon('duplicate', 'Duplicate selection', 'copy', selected.length ? '' : 'disabled')}${compactIcon('delete-shape', 'Delete selection', 'trash-2', selected.length ? '' : 'disabled')}</div>` :
               `<div class="tool-group"><span class="toolbar-label">${icon(page === 'preview' ? 'eye' : 'waypoints')} ${page === 'preview' ? 'Preview mode' : 'Toolpath view'}</span>
               ${page === 'preview' ? button('view:paths', 'Toolpaths', '', state.view === 'paths' ? 'mode-active' : 'subtle', `aria-pressed="${state.view === 'paths'}"`) +
-                button('view:stock', '3D stock', '', state.view === 'stock' ? 'mode-active' : 'subtle', `aria-pressed="${state.view === 'stock'}"`) : ''}</div>`}
+                button('view:stock', '3D stock', '', state.view === 'stock' ? 'mode-active' : 'subtle', `aria-pressed="${state.view === 'stock'}"`) +
+                (project.relief ? button('view:model', 'Target relief', '', state.view === 'model' ? 'mode-active' : 'subtle', `aria-pressed="${state.view === 'model'}"`) : '') : ''}</div>`}
             <div class="tool-group zoom-tools">${compactIcon('zoom-out', 'Zoom out', 'minus')}
               <span id="zoom-display">100%</span>${compactIcon('zoom-in', 'Zoom in', 'plus')}${compactIcon('fit', 'Fit stock and vectors', 'maximize')}</div>
           </div>
           <div id="stage" class="stage ${mode === 'pan' ? 'pan' : mode !== 'select' && page === 'design' ? 'draw' : ''}" aria-label="CNC workspace"></div>
-          <div class="stage-status"><span><i class="dot"></i>${project.shapes.length} vectors <span class="divider">·</span> ${activeCount} toolpaths</span>
+          <div class="stage-status"><span><i class="dot"></i>${project.shapes.length} vectors${project.relief ? ' · 1 relief' : ''} <span class="divider">·</span> ${activeCount} toolpaths</span>
             <span id="workspace-hint">${workspaceHint(state)}</span>
             <span id="position">X — &nbsp; Y —</span></div>
         </div>
-        ${page === 'preview' ? previewControls(state) : project.shapes.length && page === 'design' ? legend() : ''}
+        ${page === 'preview' && state.view !== 'model' ? previewControls(state) : project.shapes.length && page === 'design' ? legend() : ''}
       </main>
       <aside class="inspector" aria-label="${stageName} settings">${panel(state)}</aside>
     </div>
-    <footer class="footer"><span>${icon('lock-keyhole')} Files stay on this device</span><span>${plan.blockers.length && activeCount ? `<i class="dot caution"></i> ${plan.blockers.length} job check${plan.blockers.length === 1 ? '' : 's'}` : ''}<span>OpenRoute 0.1</span></span></footer>`;
+    <footer class="footer"><span>${icon('lock-keyhole')} Files stay on this device</span><span>${plan.blockers.length && activeCount ? `<i class="dot caution"></i> ${plan.blockers.length} job check${plan.blockers.length === 1 ? '' : 's'}` : ''}<span>OpenRoute ${version}</span></span></footer>`;
 }
 
 export function workspaceHint(state) {
+  if (state.page === 'preview' && state.view === 'model') return 'Target relief surface';
   if (state.page !== 'design') return state.page === 'preview' && state.view === 'stock' ? 'Approximate material removal' : 'Stock top • XY plane';
   if (state.mode === 'polygon') return 'Click vertices · Enter to close · Esc to cancel';
   if (state.mode === 'pan') return 'Drag to pan · Scroll to zoom';
@@ -106,12 +111,12 @@ function previewControls(state) {
 }
 
 function panel(state) {
-  const tabs = state.page === 'design' ? [['job', 'Job setup'], ['vectors', 'Vectors']] :
+  const tabs = state.page === 'design' ? [['job', 'Job setup'], ['vectors', 'Vectors'], ['relief', '3D relief']] :
     state.page === 'toolpaths' ? [['operations', 'Operations'], ['tools', 'Tool library']] : [];
   const active = state.page === 'design' ? state.designTab : state.camTab;
   const tabBar = tabs.length ? `<div class="panel-tabs" aria-label="Settings view">${tabs.map(([key, label]) =>
     `<button data-action="tab:${key}" class="${key === active ? 'selected-tab' : ''}" aria-pressed="${key === active}">${label}</button>`).join('')}</div>` : '';
-  return tabBar + (state.page === 'design' ? (active === 'job' ? jobPanel(state) : vectorsPanel(state)) :
+  return tabBar + (state.page === 'design' ? (active === 'job' ? jobPanel(state) : active === 'relief' ? reliefPanel(state) : vectorsPanel(state)) :
     state.page === 'toolpaths' ? (active === 'operations' ? operationsPanel(state) : toolPanel(state)) :
     state.page === 'preview' ? previewPanel(state) : exportPanel(state));
 }
@@ -147,16 +152,34 @@ function vectorsPanel({ project, selected }) {
     section('Vector files', button('save-svg', 'Export SVG', 'arrow-down-to-line', 'outline wide', project.shapes.length ? '' : 'disabled'));
 }
 
+function reliefPanel({ project }) {
+  const r = project.relief;
+  if (!r) return section('3D relief', `<p>Import a binary or ASCII STL to machine its upper surface. Open a sample relief from New to see a complete job.</p>
+    ${button('open', 'Import STL', 'upload', 'outline wide')}`, icon('box'));
+  const b = modelBounds(r);
+  return section('Relief placement', `${input('Model name', 'relief.name', r.name)}
+    <div class="fields grid2">${num('Left X', 'relief.x', r.x)}${num('Bottom Y', 'relief.y', r.y)}
+    ${num('Width', 'relief.width', r.width)}${num('Length', 'relief.length', b.height, 'mm', true)}
+    ${num('Relief depth', 'relief.depth', r.depth)}${num('Top below stock', 'relief.topDepth', r.topDepth)}</div>
+    <p>Width scales X and Y together. Relief depth sets the height difference between the lowest and highest points.</p>
+    ${button('preview-model', 'Preview target relief', 'box', 'primary wide')}`) +
+    section('Model file', `<p>${r.facets.length.toLocaleString('en-US')} projected triangles.
+      ${r.omittedVertical ? `${r.omittedVertical} vertical faces omitted from the top projection.` : ''}</p>
+      <div class="fields grid2">${button('open', 'Replace STL', 'upload', 'outline wide')}${button('remove-relief', 'Remove model', 'trash-2', 'outline wide')}</div>`);
+}
+
 function operationsPanel(state) {
   const { project, operationId, plan, selected } = state;
   const operation = project.operations.find(item => item.id === operationId);
   const statuses = new Set(plan.operations.map(item => item.operation.id));
   const enabledTotal = project.operations.filter(item => item.enabled).length;
-  return section('Cut order', `<p>${selected.length ? `${selected.length} selected vector${selected.length === 1 ? '' : 's'} available for the next toolpath.` : 'Select vectors on the canvas, then add a toolpath.'}</p>
+  const source = selected.length ? `${selected.length} selected vector${selected.length === 1 ? '' : 's'} available for the next toolpath.` :
+    project.relief ? 'The imported relief is available for 3D roughing or finishing.' : 'Select vectors on the canvas, then add a toolpath.';
+  return section('Cut order', `<p>${source}</p>
     ${project.operations.map(o => `<button class="vector-row ${o.id === operationId ? 'item-current' : ''}" data-action="operation:${h(o.id)}" aria-pressed="${o.id === operationId}">
       <span style="color:${OPERATIONS[o.kind].color}">${icon(opsIcon[o.kind])}</span><span>${h(o.name)}</span><small>${o.enabled ? (statuses.has(o.id) ? 'Ready' : 'Check') : 'Off'}</small></button>`).join('') ||
       '<div class="empty-small">There are no toolpaths in this job.</div>'}
-    ${button('add-operation', 'Add toolpath', 'plus', 'primary wide', project.shapes.length ? '' : 'disabled')}`) +
+    ${button('add-operation', 'Add toolpath', 'plus', 'primary wide', project.shapes.length || project.relief ? '' : 'disabled')}`) +
     (operation ? operationForm(state, operation) : '') +
     (enabledTotal && plan.blockers.length ? section('Job checks', checks(plan)) : '');
 }
@@ -166,11 +189,14 @@ function operationForm(state, o) {
   const toolOptions = state.project.tools.map(tool => [tool.id, tool.name]);
   return section('Toolpath settings', `${input('Name', p + 'name', o.name)}
     ${select('Tool', p + 'toolId', o.toolId, toolOptions)}
-    <div class="fields grid2">${num('Start depth', p + 'startDepth', o.startDepth)}${num(o.kind === 'vcarve' ? 'Max carve depth' : 'Cut depth', p + 'depth', o.depth)}</div>
+    ${usesRelief(o.kind) ? `${select('Raster direction', p + 'rasterAxis', o.rasterAxis, [['x', 'Along X'], ['y', 'Along Y']])}
+      <div class="fields grid2">${num('Boundary margin', p + 'margin', o.margin)}${num('Sampling distance', p + 'resolution', o.resolution)}</div>
+      ${o.kind === 'rough3d' ? num('Stock to leave', p + 'allowance', o.allowance) : ''}
+      <div class="operation-meta"><span>${state.project.relief ? h(state.project.relief.name) : 'No relief model'}</span></div>` : `    <div class="fields grid2">${num('Start depth', p + 'startDepth', o.startDepth)}${num(o.kind === 'vcarve' ? 'Max carve depth' : 'Cut depth', p + 'depth', o.depth)}</div>
     ${o.kind === 'profile' ? select('Cut side', p + 'side', o.side, [['outside', 'Outside outline'], ['inside', 'Inside outline'], ['on', 'On line']]) +
       `<label class="check-control"><input data-field="${p}tabs" type="checkbox" ${o.tabs ? 'checked' : ''}><span>Hold part with four tabs</span></label>` +
       (o.tabs ? `<div class="fields grid2">${num('Tab width', p + 'tabWidth', o.tabWidth)}${num('Tab height', p + 'tabHeight', o.tabHeight)}</div>` : '') : ''}
-    <div class="operation-meta"><span>${o.shapeIds.length} assigned vectors</span>${button('assign', 'Use selection', '', 'text-button', state.selected.length ? '' : 'disabled')}${button('select-assigned', 'Select assigned', '', 'text-button', o.shapeIds.length ? '' : 'disabled')}</div>
+    <div class="operation-meta"><span>${o.shapeIds.length} assigned vectors</span>${button('assign', 'Use selection', '', 'text-button', state.selected.length ? '' : 'disabled')}${button('select-assigned', 'Select assigned', '', 'text-button', o.shapeIds.length ? '' : 'disabled')}</div>` }
     <label class="check-control"><input data-field="${p}enabled" type="checkbox" ${o.enabled ? 'checked' : ''}><span>Include in export</span></label>
     <div class="form-actions">${compactIcon('reorder:-1', 'Move toolpath earlier', 'arrow-up', index > 0 ? '' : 'disabled')}
       ${compactIcon('reorder:1', 'Move toolpath later', 'arrow-down', index < state.project.operations.length - 1 ? '' : 'disabled')}
@@ -190,6 +216,12 @@ function checks(plan) {
 
 function previewPanel(state) {
   const { plan } = state, minutes = Math.ceil(plan.seconds / 60);
+  if (state.view === 'model' && state.project.relief) {
+    const model = state.project.relief;
+    return section('Target relief', `<p>${h(model.name)} · ${round(model.width)} × ${round(model.width * model.aspect)} mm</p>
+      <p>The top surface comes from the imported triangles. Switch to 3D stock to see the programmed cut.</p>`) +
+      section('Job checks', checks(plan) + plan.notes.map(note => `<p>${h(note)}</p>`).join(''));
+  }
   return section('Cut summary', `<div class="summary-grid">
     <div><span>Toolpaths</span><strong>${plan.operations.length}</strong></div>
     <div><span>Feed time</span><strong>${minutes} <small>min</small></strong></div>
@@ -221,6 +253,9 @@ export function scene(state, pathsMarkup, rapidMarkup, draftMarkup) {
   const labelsX = Array.from({ length: Math.min(24, 1 + Math.floor(stock.width / snap)) }, (_, i) => i * snap);
   const labelsY = Array.from({ length: Math.min(24, 1 + Math.floor(stock.height / snap)) }, (_, i) => i * snap);
   const showPaths = state.page !== 'design';
+  const relief = project.relief && modelBounds(project.relief);
+  const operation = project.operations.find(o => o.id === state.operationId && usesRelief(o.kind));
+  const region = relief && operation && state.page === 'toolpaths' ? reliefRegion(relief, operation) : null;
   return `<svg id="drawing" class="drawing" xmlns="http://www.w3.org/2000/svg" data-viewport="true"
     viewBox="${camera.x} ${camera.y} ${camera.w} ${camera.h}" aria-label="Stock and vector canvas" role="img">
     <defs><pattern id="minor-grid" width="${grid}" height="${grid}" patternUnits="userSpaceOnUse"><path d="M${grid} 0H0V${grid}" fill="none" stroke="#dce5e5" stroke-width="0.65" vector-effect="non-scaling-stroke"/></pattern>
@@ -236,6 +271,9 @@ export function scene(state, pathsMarkup, rapidMarkup, draftMarkup) {
       ${labelsY.slice(1).map(t => `<text x="${-extent * 0.025}" y="${-t + extent * 0.007}" text-anchor="end">${round(out(t, stock.height) + y, 1)}</text>`).join('')}
     </g>
     <g class="stock-origin"><path d="M${x} ${y - extent * 0.037} V${y} H${x + extent * 0.037}"/><circle cx="${x}" cy="${y}" r="${extent * 0.008}"/><text x="${x - extent * 0.008}" y="${y + extent * 0.032}" style="font-size:${extent * 0.02}px" text-anchor="end">0,0</text></g>
+    ${region ? `<rect class="relief-margin" x="${region.left}" y="${-region.top}" width="${region.width}" height="${region.height}"><title>Relief machining boundary</title></rect>` : ''}
+    ${relief ? `<rect class="relief-footprint" x="${relief.left}" y="${-relief.top}" width="${relief.width}" height="${relief.height}"><title>${h(project.relief.name)}</title></rect>
+      ${showPaths ? '' : `<text class="relief-title" x="${relief.left + relief.width / 2}" y="${-relief.top + relief.height * 0.51}" style="font-size:${Math.min(extent * 0.028, relief.width * 0.08)}px" text-anchor="middle">${h(project.relief.name.slice(0, 28))}</text>`}` : ''}
     ${project.clamps.map(c => `<rect class="clamp" x="${c.x}" y="${-c.y - c.height}" width="${c.width}" height="${c.height}" fill="url(#keep-out)"><title>${h(c.name)} (${c.z} mm high)</title></rect>`).join('')}
     <g id="vectors" class="${showPaths ? 'underlay' : ''}">${project.shapes.map(v => {
       const isSelected = selected.includes(v.id);
@@ -268,7 +306,7 @@ export function dialogBody(kind, state, data = {}) {
   if (kind === 'tool') {
     const t = data.item, p = 'tool.';
     return { title: 'Tool settings', description: 'Feed, plunge, stepdown and stepover values apply wherever this tool is used.',
-      body: `${input('Tool name', p + 'name', t.name)}${select('Type', p + 'kind', t.kind, [['flat', 'Flat end mill'], ['vbit', 'V-bit'], ['drill', 'Drill']])}
+      body: `${input('Tool name', p + 'name', t.name)}${select('Type', p + 'kind', t.kind, [['flat', 'Flat end mill'], ['ball', 'Ball nose'], ['vbit', 'V-bit'], ['drill', 'Drill']])}
       <div class="fields grid2">${num('Diameter', p + 'diameter', t.diameter)}${num('V-bit included angle', p + 'angle', t.angle, '°', t.kind !== 'vbit')}
       ${num('Cut feed', p + 'feed', t.feed, 'mm/min')}${num('Plunge feed', p + 'plunge', t.plunge, 'mm/min')}
       ${num('Stepdown', p + 'stepdown', t.stepdown)}${num('Stepover', p + 'stepover', t.stepover)}
@@ -281,13 +319,15 @@ export function dialogBody(kind, state, data = {}) {
         ${num('Width', p + 'width', c.width)}${num('Length', p + 'height', c.height)}${num('Height above stock', p + 'z', c.z)}</div>` };
   }
   if (kind === 'operation') {
-    const choices = data.count ? '' : '<p class="modal-note">No vectors are selected. Choose a strategy now, then select and assign its vectors in the planner.</p>';
-    return { title: 'Add a toolpath', description: data.count ? `Apply a cutting strategy to ${data.count} selected vector${data.count === 1 ? '' : 's'}.` : 'Choose how the tool should cut.',
-      body: `${choices}<div class="strategy-list">${Object.entries(OPERATIONS).map(([key, o]) =>
+    const choices = Object.entries(OPERATIONS).filter(([key]) => usesRelief(key) ? project.relief : project.shapes.length);
+    const note = project.shapes.length && !data.count ? '<p class="modal-note">Select and assign vectors for a 2D toolpath. A 3D toolpath uses the imported relief.</p>' : '';
+    return { title: 'Add a toolpath', description: 'Choose a cutting strategy for your vectors or relief.',
+      body: `${note}<div class="strategy-list">${choices.map(([key, o]) =>
         `<button type="button" data-action="create-operation:${key}" class="strategy"><div class="strategy-icon" style="color:${o.color}">${icon(opsIcon[key])}</div><span><strong>${o.label}</strong><small>${o.description}</small></span>${icon('chevron-right')}</button>`).join('')}</div>` };
   }
   if (kind === 'new') return { title: 'Start a project', description: 'Starting a new job replaces the active draft. Use Save project to make a portable copy.',
-    body: `<div class="fields grid2">${button('blank-project', 'Blank job', 'plus', 'primary wide')}${button('demo-project', 'Sample tray', 'layers', 'outline wide')}</div>` };
+    body: `<div class="fields grid2">${button('blank-project', 'Blank job', 'plus', 'primary wide')}${button('demo-project', 'Sample tray', 'layers', 'outline wide')}
+      ${button('relief-demo-project', 'Sample relief', 'box', 'outline wide')}</div>` };
   if (kind === 'review') {
     const selected = data.files[data.fileIndex];
     return { title: 'Review machine files', description: `Confirm G54, tool, workholding, spindle and Z clearance in the controller. The program clears G92 offsets. ${toolLengthInstruction(project.machine.post)}`,
@@ -300,7 +340,7 @@ export function dialogBody(kind, state, data = {}) {
     body: `<div class="fields grid2">${button('confirm-open-project', 'Open project', 'folder-open', 'primary wide')}${button('close-dialog', 'Cancel', '', 'outline wide')}</div>` };
 
   return { title: 'Using OpenRoute', description: 'Start with your stock, then draw or import vectors and assign a cutting strategy.',
-    body: `<ol class="help-list"><li><strong>Design</strong><span>Draw by dragging, or import SVG and planar DXF geometry. Use the Vectors inspector for precise dimensions and position.</span></li>
+    body: `<ol class="help-list"><li><strong>Design</strong><span>Draw or import SVG and DXF vectors. Open an STL under 3D relief to adjust its placement and size.</span></li>
       <li><strong>Toolpaths</strong><span>Select one or more vectors, choose a strategy, and check tools, feeds, depths and cut order.</span></li>
       <li><strong>Preview</strong><span>Play through cutter motion or inspect the approximate 3D stock.</span></li>
       <li><strong>Export</strong><span>Choose a post processor, review the G-code, and save each operation for transfer to your controller.</span></li></ol>

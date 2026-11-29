@@ -1,5 +1,7 @@
 import { area, bounds, cross, dist, edges, EPS, mix, nestedRings, offsetPolygons, pt, segmentHitsBox } from './geometry.js';
-import { validateProject } from './project.js';
+import { usesRelief, validateProject } from './project.js';
+import { prepareSurface } from './relief/surface.js';
+import { reliefDepth, reliefRegion, reliefStrokes } from './relief/toolpath.js';
 
 const MAX_MOVES = 100000;
 const MAX_REGION_VERTICES = 2400;
@@ -141,16 +143,21 @@ function operationPlan(project, operation) {
   const tool = tools.get(operation.toolId);
   const targets = operation.shapeIds.map(target => shapes.get(target));
   const radius = tool.diameter / 2;
-  const maxDepth = startDepth + depth;
-  requireCondition(targets.length, 'Select at least one vector for this operation.');
+  const relief = usesRelief(kind);
+  const requiredTool = { vcarve: 'vbit', drill: 'drill', profile: 'flat', pocket: 'flat', rough3d: 'flat', finish3d: 'ball' }[kind];
+  requireCondition(requiredTool ? tool.kind === requiredTool : tool.kind !== 'drill', 'Select the tool type required for this operation.');
+  requireCondition(relief ? project.relief : targets.length, relief ? 'Import an STL relief in Design before planning this operation.' : 'Select at least one vector for this operation.');
+  const maxDepth = relief ? reliefDepth(project.relief, operation) : startDepth + depth;
   requireCondition(maxDepth <= stock.thickness + EPS && maxDepth <= machine.depth + EPS, 'The requested depth exceeds the stock thickness or available machine Z travel.');
   requireCondition(Math.max(tool.feed, tool.plunge) <= machine.maxFeed, 'The tool feed or plunge exceeds the configured machine limit.');
   requireCondition(tool.rpm <= machine.maxRPM, 'The tool RPM exceeds the configured spindle limit.');
-  requireCondition(kind === 'vcarve' ? tool.kind === 'vbit' : kind === 'drill' ? tool.kind === 'drill' : tool.kind !== 'drill',
-    'Select the tool type required for this operation.');
-  requireCondition(!['profile', 'pocket'].includes(kind) || tool.kind === 'flat', 'Profiles and pockets in this workbench require a flat end mill.');
-  const maximumVRadius = depth * Math.tan(tool.angle * Math.PI / 360);
-  requireCondition(kind !== 'engrave' || tool.kind !== 'vbit' || maximumVRadius <= radius + EPS, 'The engraving depth exceeds the cutting width of this V-bit.');
+  const engravingVBit = kind === 'engrave' && tool.kind === 'vbit';
+  const cutterRadius = engravingVBit ? depth * Math.tan(tool.angle * Math.PI / 360) : radius;
+  requireCondition(cutterRadius <= radius + EPS, 'The engraving depth exceeds the cutting width of this V-bit.');
+  if (relief) {
+    requireCondition(maxDepth > 0, 'The roughing allowance covers the entire relief depth. Reduce the allowance.');
+    requireCondition(tool.stepover <= radius, 'Relief stepover must be at most half the tool diameter.');
+  }
   if (kind === 'pocket' || (kind === 'profile' && side !== 'on')) {
     requireCondition(targets.reduce((n, item) => n + item.points.length, 0) <= MAX_REGION_VERTICES,
       'The operation has too many outline vertices. Split it into smaller operations.');
@@ -168,10 +175,9 @@ function operationPlan(project, operation) {
     if (current?.x === move.x && current.y === move.y && current.z === z) return;
     if (type === 'cut') {
       const from = current ?? move;
-      const p = kind === 'engrave' && tool.kind === 'vbit' ? maximumVRadius : radius;
       for (const end of [from, move]) {
-        requireCondition(end.x - p >= MARGIN && end.y - p >= MARGIN &&
-          end.x + p <= stock.width - MARGIN && end.y + p <= stock.height - MARGIN,
+        requireCondition(end.x - cutterRadius >= MARGIN && end.y - cutterRadius >= MARGIN &&
+          end.x + cutterRadius <= stock.width - MARGIN && end.y + cutterRadius <= stock.height - MARGIN,
           'The cutter would leave the stock or configured work envelope. Move the vectors inward or use a smaller tool.');
       }
       for (const clamp of clamps) {
@@ -209,9 +215,26 @@ function operationPlan(project, operation) {
     if (path.closed) at(start, z, 'cut', tool.feed);
   };
 
-  const passes = depths(depth, tool.stepdown);
+  const passes = depths(relief ? maxDepth : depth, tool.stepdown);
   const tabPaths = new Map();
-  if (kind === 'vcarve') {
+  if (relief) {
+    const surface = prepareSurface(project.relief);
+    const region = reliefRegion(surface.bounds, operation);
+    requireCondition(region.left - radius >= MARGIN && region.bottom - radius >= MARGIN &&
+      region.right + radius <= stock.width - MARGIN && region.top + radius <= stock.height - MARGIN,
+      'The relief boundary, margin and cutter do not fit the stock. Reposition or scale the model, or reduce the margin.');
+    for (const [start, ...points] of reliefStrokes(surface, operation, tool, passes, MAX_MOVES)) {
+      plunge(start, start.z);
+      let previous = start;
+      for (const point of points) {
+        const dz = Math.abs(point.z - previous.z);
+        const feed = dz ? Math.min(tool.feed, tool.plunge * Math.hypot(dist(previous, point), dz) / dz) : tool.feed;
+        at(point, point.z, 'cut', feed);
+        previous = point;
+      }
+    }
+    requireCondition(moves.length, 'There is no reachable material in this relief operation. Check the tool diameter, allowance and boundary margin.');
+  } else if (kind === 'vcarve') {
     requireCondition(targets.every(s => s.closed), 'V-carving needs a closed convex outline.');
     const branches = targets.flatMap(s => vcarveBranches(s.points, depth, tool, s.name));
     const needed = Math.max(...branches.map(branch => branch[1].depth));
@@ -254,6 +277,7 @@ export function planJob(source) {
   if (clamps.some(c => c.x + c.width > stock.width || c.y + c.height > stock.height)) blockers.push('A keep-out extends beyond the stock footprint.');
   if (clamps.some(c => c.z + MARGIN >= stock.clearance)) blockers.push('Increase clearance Z above the tallest keep-out or adjust workholding.');
   if (project.operations.some(o => o.enabled && o.startDepth > 0)) notes.push('Starts below stock top assume material above that plane has already been cleared.');
+  if (project.operations.some(o => o.enabled && usesRelief(o.kind))) notes.push('Relief toolpaths operate on the upper surface. Verify cutter and holder reach around steep walls.');
   if (!project.operations.some(o => o.enabled)) blockers.push('Add or enable a toolpath to export this job.');
 
   if (blockers.length) return { project, operations, blockers, notes, moves: 0, cutDistance: 0, seconds: 0 };

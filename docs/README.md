@@ -6,14 +6,14 @@ OpenRoute is an Apache-2.0 workbench for drawing and routing parts on a three-ax
 
 ## Try the sample
 
-Open the HTML file from the [GitHub release](https://github.com/ExJtac/open-route-cnc/releases). The Contour tray example includes a recessed pocket, V-bit engraving, a variable-depth maker’s mark, and a profile held by four tabs.
+Open the HTML file from the [GitHub release](https://github.com/ExJtac/open-route-cnc/releases). The Contour tray example includes a recessed pocket, V-bit engraving, a variable-depth maker’s mark, and a profile held by four tabs. Choose **New → Sample relief** to try a 3D job with roughing and finishing.
 
 1. **Design.** Set stock, clearance, work origin, and machine envelope. Draw a rectangle, circle, line, or polygon. Drag vectors to move them, or use the Vectors panel for numeric position and dimensions. Shift-click to select multiple vectors.
 2. **Toolpaths.** Assign selected vectors, set cutting depth and tool, and put the operations in machining order. Use the tool library to set feed, plunge, stepdown, stepover, and spindle speed.
 3. **Preview.** Scrub programmed motion or inspect the approximate isometric stock. Feed time excludes travel, acceleration, dwell, and tool changes.
 4. **Export.** Choose your controller and millimeters or inches. Review the G-code and download each operation separately. Use the listed order, the correct tool, and a verified G54 with Z zero on the stock top. Output clears G92 offsets. Use the post-specific tool-length instructions shown during export. Confirm machine fit, cutter reach, workholding, spindle setup, and clearance in your controller before any live cut.
 
-Save **.oroute** to keep a portable project that includes the drawing, stock, workholding, settings, tools, and operation order. Open it to replace the current draft, or import an SVG or DXF to add to the draft.
+Save **.oroute** to keep a portable project that includes the drawing, stock, workholding, settings, tools, and operation order. Open it to replace the current draft, or import an SVG or DXF to add vectors to the draft. Version 1 OpenRoute projects open in the updated workbench.
 
 ## Supported work
 
@@ -26,10 +26,21 @@ Save **.oroute** to keep a portable project that includes the drawing, stock, wo
 | Pocket | Flat-end-mill raster clearing with a boundary finish and island preservation. Cutter radius limits what can be cleared near narrow features and inside corners. |
 | Engrave and drill | Fixed-depth line engraving and peck drilling at selected vector bounding-box centers. |
 | V-carve | Variable-depth toolpaths for strictly convex polygons of up to 48 vertices. The outline must fit within the selected V-bit width and configured maximum depth. |
+| 3D relief | Binary and ASCII STL top-surface projection, positioned XY and scaled relief depth, flat-end roughing, layered ball-nose finishing, and an isometric target view. |
 | Workholding | Rectangular keep-outs inside the stock, cutter-sweep checks for those regions, and clearance checks against their entered heights. |
 | Posts | Grbl 1.1, grblHAL, FluidNC, LinuxCNC, Mach3 Mill, and MASSO G3. Each operation gets a separate file for standard three-axis milling. |
 
-Design dimensions are millimeters. Curves are tessellated for machining. Closed vectors retain their closure, and the cutter compensation engine works on a 0.001 mm integer grid. Stock preview samples the cutter path on a raster, so details smaller than a cell are approximate. Start depth below the stock top assumes the material above that plane has already been cleared. Machine control, rotary axes, arbitrary nonconvex V-carving, 3D relief machining, production nesting, and Vectric project compatibility are outside this release.
+Design dimensions are millimeters. Curves are tessellated for machining. Closed vectors retain their closure, and the cutter compensation engine works on a 0.001 mm integer grid. Stock preview samples the cutter path on a raster, so details smaller than a cell are approximate. Start depth below the stock top assumes the material above that plane has already been cleared. Machine control, rotary axes, arbitrary nonconvex V-carving, undercut machining, production nesting, and Vectric project compatibility are outside this release.
+
+## Machine a 3D relief
+
+1. In **Design → 3D relief**, import an STL. Orient the model so the side to machine faces positive Z. The importer treats STL coordinates as millimeters, centers the model on the stock, and scales it down to fit when needed.
+2. Set the left and bottom positions, width, relief depth, and distance from the stock top to the top of the relief. The **Target relief** view shows the highest surface at each XY location.
+3. In **Toolpaths**, add **3D roughing** with a flat end mill. Set the raster direction, boundary margin, sampling distance, and stock to leave for finishing. The boundary margin extends the raster beyond the model footprint. Check that cutter and margin fit inside the stock.
+4. Add **3D finishing** with a ball nose. Each stepdown pass samples the upper surface and protects it across the entire cutter sweep. Smaller sampling distances and stepovers improve detail at the cost of more computation and program moves.
+5. In **Preview → 3D stock**, compare the machined stock to the target relief. Export roughing and finishing separately and run them in order.
+
+The importer accepts one model of up to 12,000 triangles and 2 MB. It uses the upper envelope of overlapping faces and omits vertical faces from the projection. The base height fills gaps outside the projected surface within the machining boundary. The three-axis paths leave material at tight corners and steep walls where the cutter cannot reach. Finishing uses depth passes with conservative interpolation, so it can leave a small residual surface between grid rows or along steep features. Holder clearance and tool stickout require machine-specific checks.
 
 ## Controller settings
 

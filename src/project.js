@@ -1,7 +1,10 @@
 import { arc, bounds, cleanPoints, MAX_VERTICES, pt, rectangle } from './geometry.js';
 import { MACHINE_TYPES } from './post.js';
+import { sampleRelief, validateFacets } from './relief/model.js';
 
 export const FORMAT = 'open-route-project';
+const VERSION = 2;
+const validatedReliefs = new WeakSet();
 export const MAX_SHAPES = 160;
 export const MAX_PROJECT_POINTS = 16000;
 export const OPERATIONS = {
@@ -10,33 +13,38 @@ export const OPERATIONS = {
   engrave: { label: 'Engrave', description: 'Trace a line at a fixed depth.', color: '#975c24' },
   drill: { label: 'Drill', description: 'Plunge at each selected center.', color: '#8254ba' },
   vcarve: { label: 'V-carve', description: 'Vary depth inside a convex outline.', color: '#b3405b' },
+  rough3d: { label: '3D roughing', description: 'Clear a relief in stepped raster passes.', color: '#9c661c' },
+  finish3d: { label: '3D finishing', description: 'Finish a relief with a ball nose cutter.', color: '#297b86' },
 };
 
 export const id = () => crypto.randomUUID();
+export const usesRelief = kind => kind === 'rough3d' || kind === 'finish3d';
 export const shape = (name, points, closed, shapeId = id()) => ({ id: shapeId, name, points: cleanPoints(points.map(({ x, y }) => pt(x, y)), closed), closed });
 
 export function makeOperation(kind, shapeIds, project) {
-  const tool = kind === 'vcarve' ? project.tools.find(item => item.kind === 'vbit') :
-    kind === 'drill' ? project.tools.find(item => item.kind === 'drill') :
-      project.tools.find(item => item.kind === 'flat');
+  const preferred = { vcarve: 'vbit', drill: 'drill', finish3d: 'ball' }[kind] ?? 'flat';
+  const tool = project.tools.find(item => item.kind === preferred) ?? project.tools[0];
   return {
-    id: id(), name: OPERATIONS[kind].label, kind, shapeIds, toolId: (tool ?? project.tools[0]).id,
+    id: id(), name: OPERATIONS[kind].label, kind, shapeIds: usesRelief(kind) ? [] : shapeIds, toolId: tool.id,
     depth: kind === 'engrave' ? 0.5 : kind === 'vcarve' ? 3 : 2,
     startDepth: 0, side: 'outside', tabs: false, tabWidth: 10, tabHeight: 2, enabled: true,
+    ...(usesRelief(kind) ? { rasterAxis: kind === 'rough3d' ? 'x' : 'y', margin: 2.5,
+      resolution: kind === 'rough3d' ? 0.7 : 0.4, allowance: kind === 'rough3d' ? 0.3 : 0 } : {}),
   };
 }
 
 export function newProject() {
   return {
-    format: FORMAT, version: 1, name: 'Untitled job',
+    format: FORMAT, version: VERSION, name: 'Untitled job',
     stock: { width: 300, height: 200, thickness: 15, clearance: 6, origin: 'lower-left', material: 'Birch plywood' },
     machine: { post: 'grbl', units: 'mm', width: 300, height: 200, depth: 30, clearance: 20, maxFeed: 2000, maxRPM: 24000, spindle: 'manual', spinUp: 2, mach3Dwell: 's' },
     tools: [
       { id: 'flat-3', name: '3.175 mm flat end mill', kind: 'flat', diameter: 3.175, angle: 60, feed: 650, plunge: 150, stepdown: 2, stepover: 1.25, rpm: 16000 },
       { id: 'v-60', name: '60° V-bit', kind: 'vbit', diameter: 6, angle: 60, feed: 450, plunge: 100, stepdown: 1, stepover: 0.75, rpm: 16000 },
       { id: 'drill-3', name: '3 mm drill', kind: 'drill', diameter: 3, angle: 60, feed: 300, plunge: 100, stepdown: 1, stepover: 1, rpm: 10000 },
+      { id: 'ball-3', name: '3.175 mm ball nose', kind: 'ball', diameter: 3.175, angle: 60, feed: 500, plunge: 110, stepdown: 1.5, stepover: 0.55, rpm: 16000 },
     ],
-    shapes: [], clamps: [], operations: [],
+    shapes: [], clamps: [], operations: [], relief: null,
   };
 }
 
@@ -62,6 +70,15 @@ export function demoProject() {
     { ...makeOperation('vcarve', [mark.id], project), name: 'Carve maker’s mark', startDepth: 4, depth: 3 },
     { ...makeOperation('profile', [frame.id], project), name: 'Release tray with tabs', depth: 15, tabs: true },
   ];
+  return project;
+}
+
+export function reliefDemoProject() {
+  const project = newProject();
+  project.name = 'Dune relief';
+  project.stock = { ...project.stock, width: 85, height: 65, thickness: 12 };
+  project.relief = sampleRelief(project.stock);
+  project.operations = [makeOperation('rough3d', [], project), makeOperation('finish3d', [], project)];
   return project;
 }
 
@@ -106,7 +123,7 @@ export function validateProject(value) {
 
   const input = obj(value, 'project');
   oneOf(input.format, 'format', [FORMAT]);
-  oneOf(input.version, 'version', [1]);
+  oneOf(input.version, 'version', [1, VERSION]);
   const name = string(input.name, 'job name');
   const s = obj(input.stock, 'stock'), m = obj(input.machine, 'machine');
   const stock = {
@@ -124,6 +141,20 @@ export function validateProject(value) {
     mach3Dwell: oneOf(m.mach3Dwell ?? 's', 'Mach3 dwell units', ['s', 'ms']),
   };
   let pointsCount = 0;
+  let relief = null;
+  if (validatedReliefs.has(input.relief)) relief = input.relief;
+  else if (input.relief != null) {
+    const r = obj(input.relief, 'relief model');
+    relief = Object.freeze({
+      name: string(r.name, 'relief name'), x: number(r.x, 'relief X', -10000, 20000),
+      y: number(r.y, 'relief Y', -10000, 20000), width: number(r.width, 'relief width', 0.01, 10000),
+      aspect: number(r.aspect, 'relief aspect', 0.0001, 10000), depth: number(r.depth, 'relief depth', 0.01, 500),
+      topDepth: number(r.topDepth, 'maximum relief height below stock top', 0, 500),
+      facets: validateFacets(r.facets), omittedVertical: number(r.omittedVertical ?? 0, 'vertical relief triangles', 0, 12000),
+    });
+    if (relief.width * relief.aspect < 0.01 || relief.width * relief.aspect > 10000) fail('relief height');
+    validatedReliefs.add(relief);
+  }
   const shapes = array(input.shapes, 'vectors', 0, MAX_SHAPES).map(item => {
     const v = obj(item, 'vector');
     const closed = bool(v.closed, 'closed vector flag');
@@ -149,7 +180,7 @@ export function validateProject(value) {
   const tools = array(input.tools, 'tools', 1, 24).map(item => {
     const t = obj(item, 'tool');
     return { id: string(t.id, 'tool ID'), name: string(t.name, 'tool name'),
-      kind: oneOf(t.kind, 'tool type', ['flat', 'vbit', 'drill']),
+      kind: oneOf(t.kind, 'tool type', ['flat', 'vbit', 'drill', 'ball']),
       diameter: number(t.diameter, 'tool diameter', 0.1, 100),
       angle: number(t.angle, 'V-bit angle', 1, 170), feed: number(t.feed, 'cut feed', 1, 100000),
       plunge: number(t.plunge, 'plunge feed', 1, 100000), rpm: number(t.rpm, 'tool RPM', 1, 100000),
@@ -166,17 +197,26 @@ export function validateProject(value) {
     });
     const toolId = string(o.toolId, 'operation tool');
     if (!toolIds.has(toolId)) fail('missing operation tool');
+    const kind = oneOf(o.kind, 'toolpath type', Object.keys(OPERATIONS));
+    if (usesRelief(kind) && selected.length) fail('relief operation source');
     return { id: string(o.id, 'operation ID'), name: string(o.name, 'operation name'),
-      kind: oneOf(o.kind, 'toolpath type', Object.keys(OPERATIONS)), shapeIds: selected, toolId,
+      kind, shapeIds: selected, toolId,
       depth: number(o.depth, 'cut depth', 0.01, 500), startDepth: number(o.startDepth, 'start depth', 0, 500),
       side: oneOf(o.side, 'profile side', ['outside', 'inside', 'on']), tabs: bool(o.tabs, 'tabs flag'),
       tabWidth: number(o.tabWidth, 'tab width', 0.1, 1000), tabHeight: number(o.tabHeight, 'tab height', 0.1, 500),
-      enabled: bool(o.enabled, 'enabled flag') };
+      enabled: bool(o.enabled, 'enabled flag'),
+      ...(usesRelief(kind) ? {
+        rasterAxis: oneOf(o.rasterAxis, 'raster direction', ['x', 'y']),
+        margin: number(o.margin, 'relief boundary margin', 0, 500),
+        resolution: number(o.resolution, 'relief sampling distance', 0.02, 25),
+        allowance: number(o.allowance, 'roughing allowance', 0, 100),
+      } : {}) };
   });
   unique(operations.map(item => item.id), 'duplicate operation IDs');
-  return { format: FORMAT, version: 1, name, stock, machine, tools, shapes, clamps, operations };
+  return { format: FORMAT, version: VERSION, name, stock, machine, tools, shapes, clamps, operations, relief };
 }
 
 export function encodeProject(project) {
-  return JSON.stringify(validateProject(project), null, 2) + '\n';
+  const value = validateProject(project);
+  return JSON.stringify(value, null, value.relief ? undefined : 2) + '\n';
 }

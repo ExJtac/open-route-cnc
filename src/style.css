@@ -97,6 +97,10 @@ h1 { font-size: clamp(23px, 2.2vw, 34px); font-weight: 700; letter-spacing: -0.0
 .stock-origin path { stroke: #1a886e; stroke-width: 1.4; vector-effect: non-scaling-stroke; fill: none; }
 .stock-origin circle { fill: #13896e; stroke: #f9ffff; stroke-width: 1; vector-effect: non-scaling-stroke; }
 .clamp { stroke: #af5037; stroke-width: 1; vector-effect: non-scaling-stroke; }
+.relief-footprint, .relief-margin { vector-effect: non-scaling-stroke; stroke: #378d83; stroke-width: 1.1; }
+.relief-footprint { fill: #7ebfb224; stroke-dasharray: 5 3; }
+.relief-margin { fill: #7ebfb20c; stroke-dasharray: 2 3; }
+.relief-title { fill: #245f59; font-weight: 800; pointer-events: none; }
 .vector path, .draft, .cut-motion, .rapid-motion, .drill-motion, .playhead { vector-effect: non-scaling-stroke; fill: none; }
 .geometry { stroke: #2a655f; stroke-width: 1.2; }
 .frame-vector .geometry { stroke: #1d524f; stroke-width: 1.6; }
@@ -123,7 +127,7 @@ h1 { font-size: clamp(23px, 2.2vw, 34px); font-weight: 700; letter-spacing: -0.0
 .legend .legend-origin { width: 7px; height: 7px; border-radius: 50%; border: 0; background: #13896e; }
 
 .inspector { background: #fcfefd; border-left: 1px solid #d7e4e0; overflow-y: auto; scrollbar-width: thin; min-height: 0; max-height: calc(100vh - 93px); }
-.panel-tabs { display: grid; grid-template-columns: 1fr 1fr; border-bottom: 1px solid var(--line); min-height: 53px; position: sticky; top: 0; background: #fcfefd; z-index: 1; }
+.panel-tabs { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; border-bottom: 1px solid var(--line); min-height: 53px; position: sticky; top: 0; background: #fcfefd; z-index: 1; }
 .panel-tabs button { border: 0; border-bottom: 2px solid transparent; background: transparent; color: #56716a; font-weight: 800; font-size: 12px; }
 .panel-tabs button:hover, .panel-tabs .selected-tab { color: #116d59; background: #f1f8f3; }
 .panel-tabs .selected-tab { border-bottom-color: #1d826c; }
@@ -133,7 +137,7 @@ h1 { font-size: clamp(23px, 2.2vw, 34px); font-weight: 700; letter-spacing: -0.0
 .section-heading > svg { color: #698783; width: 16px; height: 16px; }
 .inspector-section p, .dialog-description { color: #506966; font-size: 11.5px; line-height: 1.55; margin: 0 0 12px; }
 .inspector-section > p:last-child { margin-bottom: 0; }
-.fields { display: grid; gap: 0 10px; }
+.fields { display: grid; gap: 6px 10px; }
 .grid2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .field { display: flex; flex-direction: column; color: #4b6862; font-size: 11px; font-weight: 750; gap: 5px; margin-bottom: 9px; min-width: 0; }
 .field:last-child { margin-bottom: 0; }

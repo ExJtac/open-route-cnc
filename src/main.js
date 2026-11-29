@@ -3,11 +3,12 @@ import '@fontsource-variable/space-grotesk';
 import './style.css';
 import morphdom from 'morphdom';
 import { bounds, dist, pathData, pt, rectangle, round } from './geometry.js';
-import { demoProject, drawingShape, encodeProject, id, makeOperation, newProject, OPERATIONS, shape, validateProject } from './project.js';
+import { demoProject, drawingShape, encodeProject, id, makeOperation, newProject, OPERATIONS, reliefDemoProject, shape, usesRelief, validateProject } from './project.js';
 import { planJob } from './cam.js';
 import { outputFiles } from './post.js';
+import { importStl, modelBounds } from './relief/model.js';
 import { exportSvg, importFile, MAX_FILE_BYTES } from './exchange.js';
-import { drawStock, simulationMoves } from './preview.js';
+import { drawModel, drawStock, simulationMoves } from './preview.js';
 import { button, dialogBody, escapeHtml, scene, shell } from './ui.js';
 
 const STORAGE = 'openroute.project.v1';
@@ -52,8 +53,13 @@ function message(text) {
 }
 
 function fitCamera() {
-  const { stock, shapes } = state.project;
-  const b = bounds([pt(0, 0), pt(stock.width, stock.height), ...shapes.flatMap(s => s.points)]);
+  const { stock, shapes, relief } = state.project;
+  const points = [pt(0, 0), pt(stock.width, stock.height), ...shapes.flatMap(s => s.points)];
+  if (relief) {
+    const b = modelBounds(relief);
+    points.push(pt(b.left, b.bottom), pt(b.right, b.top));
+  }
+  const b = bounds(points);
   const gap = Math.max(stock.width, stock.height, b.width, b.height) * 0.115;
   state.camera = { x: b.left - gap, y: -b.top - gap, w: b.width + 2 * gap, h: b.height + 2 * gap, zoom: 1 };
 }
@@ -76,6 +82,18 @@ function update(project, options = {}) {
   if (JSON.stringify(parsed) === JSON.stringify(state.project)) return;
   state.past.push(state.project);
   if (state.past.length > 45) state.past.shift();
+  const meshes = new Set([parsed.relief?.facets]);
+  let facetCount = parsed.relief?.facets.length ?? 0;
+  for (let i = state.past.length - 1; i >= 0; i--) {
+    const mesh = state.past[i].relief?.facets;
+    if (!mesh || meshes.has(mesh)) continue;
+    meshes.add(mesh);
+    facetCount += mesh.length;
+    if (facetCount > 60000) {
+      state.past.splice(0, i + 1);
+      break;
+    }
+  }
   state.undone = [];
   replace(parsed, options);
 }
@@ -86,6 +104,7 @@ function replace(project, { fit = false } = {}) {
   state.selected = state.selected.filter(key => project.shapes.some(s => s.id === key));
   if (!project.operations.some(o => o.id === state.operationId)) state.operationId = project.operations[0]?.id ?? null;
   state.fraction = 1;
+  if (!project.relief && state.view === 'model') state.view = 'paths';
   if (fit) fitCamera();
   updatePlan();
   persist();
@@ -95,7 +114,7 @@ function replace(project, { fit = false } = {}) {
 function changeProject(project) {
   state.page = 'design';
   state.mode = 'select';
-  state.designTab = 'job';
+  state.designTab = project.relief ? 'relief' : 'job';
   state.selected = [];
   state.polygon = [];
   closeDialog();
@@ -139,12 +158,17 @@ dialog.addEventListener('close', () => {
   if (!dialog.open) state.modal = null;
 });
 
+function editableProject() {
+  const { relief, ...rest } = state.project;
+  return { ...structuredClone(rest), relief };
+}
+
 function applyModal() {
   const { kind, data } = state.modal;
   const key = kind === 'settings' ? 'machine' : kind;
   const fields = [...dialog.querySelectorAll(`[data-field^="${key}."]`)];
   const patch = Object.fromEntries(fields.map(el => [el.dataset.field.split('.')[1], valueOfField(el)]));
-  const project = structuredClone(state.project);
+  const project = editableProject();
   if (key === 'machine') Object.assign(project.machine, patch);
   else {
     const list = key === 'tool' ? project.tools : project.clamps;
@@ -183,6 +207,14 @@ function action(command, event) {
     case 'new': openDialog('new'); return;
     case 'blank-project': changeProject(newProject()); return;
     case 'demo-project': changeProject(demoProject()); return;
+    case 'relief-demo-project': changeProject(reliefDemoProject()); return;
+    case 'remove-relief': update({ ...project, relief: null }); return;
+    case 'preview-model':
+      state.page = 'preview';
+      state.view = 'model';
+      state.mode = 'select';
+      render();
+      return;
     case 'confirm-open-project': changeProject(state.modal.data.project); message('Project opened.'); return;
     case 'close-dialog': closeDialog(); return;
     case 'settings': openDialog('settings'); return;
@@ -216,7 +248,7 @@ function action(command, event) {
       state.polygonPoint = null;
       render();
       return;
-    case 'fit': fitCamera(); if (stageMode === 'stock') paintStage(true); else changeCamera(1); return;
+    case 'fit': fitCamera(); if (stageMode === 'stock' || stageMode === 'model') paintStage(true); else changeCamera(1); return;
     case 'zoom-in': changeCamera(1.22); return;
     case 'zoom-out': changeCamera(1 / 1.22); return;
     case 'shape': selectVector(argument, event?.shiftKey); render(); return;
@@ -262,6 +294,7 @@ function action(command, event) {
     }
     case 'select-assigned': state.selected = operation.shapeIds.slice(); render(); return;
     case 'assign':
+      if (usesRelief(operation.kind)) return;
       update({ ...project, operations: project.operations.map(o => o.id === operation.id ? { ...o, shapeIds: state.selected.slice() } : o) });
       return;
     case 'delete-operation':
@@ -342,10 +375,11 @@ document.addEventListener('change', event => {
       paintStage();
       return;
     }
-    const project = structuredClone(state.project);
+    const project = editableProject();
     const [group, key] = field.split('.');
     if (group === 'name') project.name = value;
     else if (group === 'stock') project.stock[key] = value;
+    else if (group === 'relief') project.relief = { ...project.relief, [key]: value };
     else if (group === 'operation') project.operations.find(o => o.id === state.operationId)[key] = value;
     else if (group === 'shape') {
       const item = project.shapes.find(s => s.id === state.selected[0]);
@@ -359,7 +393,7 @@ document.addEventListener('change', event => {
         }));
       }
     }
-    update(project, { fit: group === 'stock' && ['width', 'height'].includes(key) });
+    update(project, { fit: group === 'relief' || (group === 'stock' && ['width', 'height'].includes(key)) });
   } catch (error) {
     message(error.message);
     if (!dialog.contains(element)) render();
@@ -379,9 +413,24 @@ filePicker.addEventListener('change', async () => {
   filePicker.value = '';
   if (!file) return;
   try {
-    if (file.size > MAX_FILE_BYTES) throw new Error('Choose a file smaller than 2 MB or split it into smaller drawings.');
+    const isProject = /\.(oroute|json)$/i.test(file.name);
+    if (file.size > (isProject ? MAX_FILE_BYTES * 2 : MAX_FILE_BYTES)) {
+      throw new Error(isProject ? 'Choose a project file smaller than 4 MB.' : 'Choose a drawing or STL smaller than 2 MB.');
+    }
+    if (/\.stl$/i.test(file.name)) {
+      const buffer = await file.arrayBuffer();
+      const relief = importStl(buffer, file.name, state.project.stock);
+      const next = validateProject({ ...state.project, relief });
+      state.page = 'design';
+      state.designTab = 'relief';
+      state.mode = 'select';
+      state.selected = [];
+      update(next, { fit: true });
+      message(`Imported ${relief.name} with ${relief.facets.length} projected triangles.`);
+      return;
+    }
     const text = await file.text();
-    if (/\.(oroute|json)$/i.test(file.name)) {
+    if (isProject) {
       openDialog('open-project', { project: validateProject(JSON.parse(text)) });
       return;
     }
@@ -535,18 +584,30 @@ function renderMotion() {
 function paintStage(initial = false) {
   const stage = app.querySelector('#stage');
   if (!stage) return;
-  const useStock = state.page === 'preview' && state.view === 'stock';
-  app.querySelector('#zoom-display').textContent = useStock ? '3D' : `${Math.round(state.camera.zoom * 100)}%`;
-  for (const key of ['zoom-in', 'zoom-out']) app.querySelector(`[data-action="${key}"]`).disabled = useStock;
-  if (useStock) {
-    if (stageMode !== 'stock') stage.innerHTML = '<canvas id="stock-preview" aria-label="Approximate isometric stock removal"></canvas><p id="preview-error" hidden></p>';
+  const view = state.page === 'preview' ? state.view : 'paths';
+  const is3d = view === 'stock' || view === 'model';
+  app.querySelector('#zoom-display').textContent = is3d ? '3D' : `${Math.round(state.camera.zoom * 100)}%`;
+  for (const key of ['zoom-in', 'zoom-out']) app.querySelector(`[data-action="${key}"]`).disabled = is3d;
+  if (is3d) {
+    if (stageMode !== view) {
+      const label = view === 'model' ? 'Target relief surface' : 'Approximate isometric stock removal';
+      stage.innerHTML = `<canvas id="stock-preview" aria-label="${label}"></canvas><p id="preview-error" hidden></p>`;
+    }
     const canvas = stage.querySelector('canvas');
-    const ok = drawStock(canvas, state.plan, state.segments, state.fraction);
     const warning = stage.querySelector('#preview-error');
-    warning.textContent = 'The 3D preview limit was reached. Switch to Toolpaths to review cutter motion.';
-    warning.hidden = ok;
-    canvas.style.visibility = ok ? 'visible' : 'hidden';
-    stageMode = 'stock';
+    let problem = '';
+    try {
+      if (view === 'model') drawModel(canvas, state.project.relief);
+      else if (!drawStock(canvas, state.plan, state.segments, state.fraction)) {
+        problem = 'The 3D preview limit was reached. Switch to Toolpaths to review cutter motion.';
+      }
+    } catch (error) {
+      problem = error.message;
+    }
+    warning.textContent = problem;
+    warning.hidden = !problem;
+    canvas.style.visibility = problem ? 'hidden' : 'visible';
+    stageMode = view;
     return;
   }
   const { markup, rapid } = state.page === 'design' ? { markup: '', rapid: '' } : renderMotion();
@@ -617,7 +678,7 @@ document.addEventListener('keydown', event => {
 
 let resizeFrame = 0;
 window.addEventListener('resize', () => {
-  if (stageMode !== 'stock') return;
+  if (stageMode !== 'stock' && stageMode !== 'model') return;
   cancelAnimationFrame(resizeFrame);
   resizeFrame = requestAnimationFrame(() => paintStage());
 });
