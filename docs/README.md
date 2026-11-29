@@ -30,7 +30,7 @@ Save **.oroute** to keep a portable project that includes the drawing, stock, wo
 | Workholding | Rectangular keep-outs inside the stock, cutter-sweep checks for those regions, and clearance checks against their entered heights. |
 | Posts | Grbl 1.1, grblHAL, FluidNC, LinuxCNC, Mach3 Mill, and MASSO G3. Each operation gets a separate file for standard three-axis milling. |
 
-Design dimensions are millimeters. Curves are tessellated for machining. Closed vectors retain their closure, and the cutter compensation engine works on a 0.001 mm integer grid. Stock preview samples the cutter path on a raster, so details smaller than a cell are approximate. Start depth below the stock top assumes the material above that plane has already been cleared. Machine control, rotary axes, undercut machining, multi-sheet nesting, and Vectric project compatibility are outside this release.
+Design dimensions are millimeters. Curves are tessellated for machining. Closed vectors retain their closure, and the cutter compensation engine works on a 0.001 mm integer grid. Stock preview samples the cutter path on a raster, so details smaller than a cell are approximate. Start depth below the stock top assumes the material above that plane has already been cleared. Machine control, rotary relief machining, undercuts, multi-sheet nesting, and Vectric project compatibility are outside this release.
 
 ## Machine a 3D relief
 
@@ -54,6 +54,14 @@ Select the closed outlines in **Design → Vectors**, then choose **Nest parts**
 
 Contained vectors move with the part, and copies inherit the original vectors' toolpath assignments. Clamps, reliefs, and unselected work reserve space. The preview shows the proposed arrangement first. Apply it when all parts fit, then review the recalculated toolpaths. Nesting uses a single rectangular sheet and a bounded placement search.
 
+## Wrap engraving around a cylinder
+
+Open **New → Sample rotary** to inspect a complete job. To configure your own, use **Design → Job setup → Rotary setup**. Enter the blank diameter, allowed angular travel, and maximum A cutting rate. Set the usable X length between the fixtures and an appropriate radial cut limit.
+
+Draw or import unwrapped vectors. The horizontal coordinate runs along X and the vertical coordinate is distance from the seam around the blank. Assign the vectors to **Engrave** and use **Preview → Rotary view** to review the wrapped centerlines. This view plots cutter motion on a cylinder.
+
+Choose **LinuxCNC** or **Mach3 Mill** and configure a non-wrapping A axis about X in absolute degrees. Set G54 X0 at the configured axial start or center, Y0 on the cylinder centerline, Z0 at the crown, and A0 on the seam. Export replaces transverse motion with A. It uses G93 inverse-time feed while rotating and G94 for axial and plunge moves. Verify the direction, workholding, clearance, feed mode and travel on the controller before cutting. [LinuxCNC rotary feed](https://www.linuxcnc.org/docs/html/gcode/overview.html#_linear_and_rotary_axis), [Mach3 Mill manual](https://www.machsupport.com/ftp/Docs/Mach3Mill_1.84.pdf)
+
 ## Controller settings
 
 | Controller | Output | Setup |
@@ -64,6 +72,8 @@ Contained vectors move with the part, and copies inherit the original vectors' t
 | MASSO G3 | `.nc` | Keeps controller-managed tool length compensation and uses millisecond spindle dwell. Verify the installed tool and its measured length offset before starting each file. [Supported G-codes](https://docs.masso.com.au/supported-g-codes/), [MASSO tool setter](https://docs.masso.com.au/wiring-and-setup/touch-plate) |
 
 ## Develop
+
+Keep OpenRoute's source public on GitHub under the project license. Commit publishable source and tests together. Keep credentials, customer files, proprietary projects, and local build artifacts out of the repository.
 
 Use Node 22.12 or later. The package lock records the npm 10.9.7 dependency tree.
 

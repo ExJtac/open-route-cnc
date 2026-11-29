@@ -5,6 +5,7 @@ import { containsPath, drawingObstacle, packParts } from './packing.js';
 const ROTATIONS = [0, 15, 30, 45, 90];
 
 export function nestProject(project, selection, options) {
+  if (project.rotary) throw new Error('Nesting uses a flat rectangular sheet. Return to a flat job to nest parts.');
   const { copies, rotation, gap, border, useHoles } = options;
   if (!Number.isInteger(copies) || copies < 1 || copies > 30) throw new Error('Choose between 1 and 30 copies per part.');
   if (!ROTATIONS.includes(rotation) || !Number.isFinite(gap) || gap < 0 || gap > 1000 ||

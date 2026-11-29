@@ -1,6 +1,7 @@
 import { bounds, pathData, round } from './geometry.js';
 import { icon } from './icons.js';
 import { OPERATIONS, usesRelief } from './project.js';
+import { circumference, workStock } from './rotary/setup.js';
 import { modelBounds } from './relief/model.js';
 import { version } from '../package.json';
 import { MACHINE_TYPES, toolLengthInstruction } from './post.js';
@@ -71,8 +72,9 @@ export function shell(state) {
               <div class="tool-group actions-tools">${compactIcon('duplicate', 'Duplicate selection', 'copy', selected.length ? '' : 'disabled')}${compactIcon('delete-shape', 'Delete selection', 'trash-2', selected.length ? '' : 'disabled')}</div>` :
               `<div class="tool-group"><span class="toolbar-label">${icon(page === 'preview' ? 'eye' : 'waypoints')} ${page === 'preview' ? 'Preview mode' : 'Toolpath view'}</span>
               ${page === 'preview' ? button('view:paths', 'Toolpaths', '', state.view === 'paths' ? 'mode-active' : 'subtle', `aria-pressed="${state.view === 'paths'}"`) +
-                button('view:stock', '3D stock', '', state.view === 'stock' ? 'mode-active' : 'subtle', `aria-pressed="${state.view === 'stock'}"`) +
-                (project.relief ? button('view:model', 'Target relief', '', state.view === 'model' ? 'mode-active' : 'subtle', `aria-pressed="${state.view === 'model'}"`) : '') : ''}</div>`}
+                (project.rotary ? button('view:rotary', 'Rotary view', '', state.view === 'rotary' ? 'mode-active' : 'subtle', `aria-pressed="${state.view === 'rotary'}"`) :
+                  button('view:stock', '3D stock', '', state.view === 'stock' ? 'mode-active' : 'subtle', `aria-pressed="${state.view === 'stock'}"`) +
+                  (project.relief ? button('view:model', 'Target relief', '', state.view === 'model' ? 'mode-active' : 'subtle', `aria-pressed="${state.view === 'model'}"`) : '')) : ''}</div>`}
             <div class="tool-group zoom-tools">${compactIcon('zoom-out', 'Zoom out', 'minus')}
               <span id="zoom-display">100%</span>${compactIcon('zoom-in', 'Zoom in', 'plus')}${compactIcon('fit', 'Fit stock and vectors', 'maximize')}</div>
           </div>
@@ -89,7 +91,9 @@ export function shell(state) {
 }
 
 export function workspaceHint(state) {
+  if (state.page === 'preview' && state.view === 'rotary') return 'Wrapped tool centerlines';
   if (state.page === 'preview' && state.view === 'model') return 'Target relief surface';
+  if (state.project.rotary && state.page !== 'design') return 'Unwrapped cylinder';
   if (state.page !== 'design') return state.page === 'preview' && state.view === 'stock' ? 'Approximate material removal' : 'Stock top • XY plane';
   if (state.mode === 'polygon') return 'Click vertices · Enter to close · Esc to cancel';
   if (state.mode === 'pan') return 'Drag to pan · Scroll to zoom';
@@ -121,14 +125,17 @@ function panel(state) {
 }
 
 function jobPanel({ project }) {
-  const s = project.stock, fits = s.width <= project.machine.width && s.height <= project.machine.height;
+  const s = workStock(project), rotary = project.rotary;
+  const fits = s.width <= project.machine.width && (rotary || s.height <= project.machine.height);
   return section('Stock', `
     ${input('Material label', 'stock.material', s.material)}
-    <div class="fields grid2">${num('Width (X)', 'stock.width', s.width)}${num('Length (Y)', 'stock.height', s.height)}</div>
-    <div class="fields grid2">${num('Thickness', 'stock.thickness', s.thickness)}${num('Clearance Z', 'stock.clearance', s.clearance)}</div>`,
+    <div class="fields grid2">${num(rotary ? 'Usable length (X)' : 'Width (X)', 'stock.width', s.width)}
+      ${num(rotary ? 'Unwrapped length' : 'Length (Y)', 'stock.height', s.height, 'mm', Boolean(rotary))}</div>
+    <div class="fields grid2">${num(rotary ? 'Maximum radial cut' : 'Thickness', 'stock.thickness', s.thickness)}${num('Clearance Z', 'stock.clearance', s.clearance)}</div>
+    ${button('rotary-setup', rotary ? 'Edit rotary setup' : 'Rotary setup', 'axis-3d', 'outline wide')}`,
     icon('layers')) +
-    section('Work origin', `<p>The origin sets X and Y zero in the exported job. Z zero is at the stock top.</p>
-      ${select('XY zero', 'stock.origin', s.origin, [['lower-left', 'Lower left'], ['center', 'Stock center']])}`) +
+    section('Work origin', `<p>${rotary ? 'Set Y0 on the cylinder centerline, Z0 at the crown, and A0 at the wrap seam.' : 'The origin sets X and Y zero in the exported job. Z zero is at the stock top.'}</p>
+      ${select(rotary ? 'X zero' : 'XY zero', 'stock.origin', s.origin, [['lower-left', rotary ? 'Axial start' : 'Lower left'], ['center', rotary ? 'Axial center' : 'Stock center']])}`) +
     section('Machine', `<div class="machine-card"><span class="machine-icon">${icon('cpu')}</span><div><strong>${MACHINE_TYPES.find(m => m.id === project.machine.post).label}</strong>
         <small>${project.machine.width} × ${project.machine.height} mm work area</small></div>${compactIcon('settings', 'Edit machine', 'settings-2')}</div>
       <div class="fit-note ${fits ? '' : 'warn'}">${icon(fits ? 'check' : 'triangle-alert')} ${fits ? 'Stock fits the work area' : 'Stock exceeds the work area'}</div>`) +
@@ -148,7 +155,7 @@ function vectorsPanel({ project, selected }) {
     (focus ? section('Vector properties', `${input('Name', 'shape.name', focus.name)}
       <div class="fields grid2">${num('Left X', 'shape.left', b.left)}${num('Bottom Y', 'shape.bottom', b.bottom)}</div>
       <div class="fields grid2">${num('Width', 'shape.width', b.width, 'mm', b.width === 0)}${num('Height', 'shape.height', b.height, 'mm', b.height === 0)}</div>`) : '') +
-    section('Nesting', button('nesting', 'Nest parts', 'layers', 'outline wide', chosen.some(item => item.closed) ? '' : 'disabled')) +
+    section('Nesting', button('nesting', 'Nest parts', 'layers', 'outline wide', !project.rotary && chosen.some(item => item.closed) ? '' : 'disabled')) +
     section('Vector files', button('save-svg', 'Export SVG', 'arrow-down-to-line', 'outline wide', project.shapes.length ? '' : 'disabled'));
 }
 
@@ -254,9 +261,9 @@ function exportPanel({ plan, project }) {
 
 export function scene(state, pathsMarkup, rapidMarkup, draftMarkup) {
   const { project, selected, camera } = state;
-  const { stock } = project;
+  const stock = workStock(project);
   const x = stock.origin === 'center' ? stock.width / 2 : 0;
-  const y = stock.origin === 'center' ? -stock.height / 2 : 0;
+  const y = !project.rotary && stock.origin === 'center' ? -stock.height / 2 : 0;
   const grid = stock.width > 1000 ? 50 : stock.width < 80 ? 5 : 10;
   const out = (value, length) => Math.max(0, Math.min(length, value));
   const extent = Math.max(stock.width, stock.height);
@@ -276,7 +283,7 @@ export function scene(state, pathsMarkup, rapidMarkup, draftMarkup) {
     <rect class="stock-shadow" x="0" y="${-stock.height}" width="${stock.width}" height="${stock.height}" rx="1.1" fill="#fbfdfd"/>
     <rect class="stock-border" x="0" y="${-stock.height}" width="${stock.width}" height="${stock.height}" fill="url(#major-grid)"/>
     <text class="axis-word" x="${stock.width}" y="${Math.max(extent * 0.055, 1)}" text-anchor="end" style="font-size:${extent * 0.022}px">X / mm</text>
-    <text class="axis-word" x="${-extent * 0.055}" y="${-stock.height - extent * 0.035}" style="font-size:${extent * 0.022}px">Y / mm</text>
+    <text class="axis-word" x="${-extent * 0.055}" y="${-stock.height - extent * 0.035}" style="font-size:${extent * 0.022}px">${project.rotary ? 'WRAP / mm' : 'Y / mm'}</text>
     <g class="axis-ticks" style="font-size:${extent * 0.02}px">
       ${labelsX.slice(1).map(t => `<text x="${t}" y="${extent * 0.032}" text-anchor="middle">${round(out(t, stock.width) - x, 1)}</text>`).join('')}
       ${labelsY.slice(1).map(t => `<text x="${-extent * 0.025}" y="${-t + extent * 0.007}" text-anchor="end">${round(out(t, stock.height) + y, 1)}</text>`).join('')}
@@ -320,6 +327,16 @@ export function dialogBody(kind, state, data = {}) {
         <div class="dialog-footer">${button('calculate-nesting', 'Calculate layout', '', 'outline')}
           ${button('apply-nesting', 'Apply layout', 'check', 'primary', layout?.result ? '' : 'disabled')}</div>` };
   }
+  if (kind === 'rotary') {
+    const r = data.item;
+    return { title: 'A-axis rotary setup', description: 'Configure a cylindrical blank with its rotary axis parallel to X. Export uses LinuxCNC or Mach3 Mill with non-wrapping absolute A.',
+      body: `<div class="fields grid2">${num('Blank diameter', 'rotary.diameter', r.diameter)}
+        ${num('A travel from seam', 'rotary.maxAngle', r.maxAngle, '°')}
+        ${num('Maximum A cutting rate', 'rotary.maxAngularFeed', r.maxAngularFeed, '°/min')}
+        ${select('Wrap direction', 'rotary.direction', r.direction, [['positive', 'Positive A'], ['negative', 'Negative A']])}</div>
+        <p class="dialog-description">Current wrap length ${round(circumference(r), 2)} mm. Set the usable axial length between fixtures in Job setup.</p>
+        ${project.rotary ? button('disable-rotary', 'Return to flat job', '', 'outline') : ''}` };
+  }
   if (kind === 'settings') {
     const m = project.machine;
     return { title: 'Machine setup', description: 'Set the usable work envelope with the chosen stock, fixture and work zero. Design values remain in millimeters.',
@@ -350,7 +367,7 @@ export function dialogBody(kind, state, data = {}) {
         ${num('Width', p + 'width', c.width)}${num('Length', p + 'height', c.height)}${num('Height above stock', p + 'z', c.z)}</div>` };
   }
   if (kind === 'operation') {
-    const choices = Object.entries(OPERATIONS).filter(([key]) => usesRelief(key) ? project.relief : project.shapes.length);
+    const choices = Object.entries(OPERATIONS).filter(([key]) => !project.rotary || key === 'engrave').filter(([key]) => usesRelief(key) ? project.relief : project.shapes.length);
     const note = project.shapes.length && !data.count ? '<p class="modal-note">Select and assign vectors for a 2D toolpath. A 3D toolpath uses the imported relief.</p>' : '';
     return { title: 'Add a toolpath', description: 'Choose a cutting strategy for your vectors or relief.',
       body: `${note}<div class="strategy-list">${choices.map(([key, o]) =>
@@ -358,10 +375,11 @@ export function dialogBody(kind, state, data = {}) {
   }
   if (kind === 'new') return { title: 'Start a project', description: 'Starting a new job replaces the active draft. Use Save project to make a portable copy.',
     body: `<div class="fields grid2">${button('blank-project', 'Blank job', 'plus', 'primary wide')}${button('demo-project', 'Sample tray', 'layers', 'outline wide')}
-      ${button('relief-demo-project', 'Sample relief', 'box', 'outline wide')}</div>` };
+      ${button('relief-demo-project', 'Sample relief', 'box', 'outline wide')}
+      ${button('rotary-demo-project', 'Sample rotary', 'axis-3d', 'outline wide')}</div>` };
   if (kind === 'review') {
     const selected = data.files[data.fileIndex];
-    return { title: 'Review machine files', description: `Confirm G54, tool, workholding, spindle and Z clearance in the controller. The program clears G92 offsets. ${toolLengthInstruction(project.machine.post)}`,
+    return { title: 'Review machine files', description: `Confirm G54, tool, workholding, spindle and Z clearance in the controller. The program clears G92 offsets. ${project.rotary ? 'Verify non-wrapping A, the seam, cylinder centerline and crown. ' : ''}${toolLengthInstruction(project.machine.post)}`,
       body: `${select('Toolpath file', 'review.file', String(data.fileIndex), data.files.map((f, index) => [String(index), f.name]))}
         <pre class="gcode" tabindex="0" aria-label="Generated G-code">${h(selected.text)}</pre>
         <label class="check-control"><input data-field="review.approved" type="checkbox" ${data.approved ? 'checked' : ''}><span>I checked these job settings for my machine.</span></label>

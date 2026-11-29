@@ -1,9 +1,10 @@
 import { arc, bounds, cleanPoints, MAX_VERTICES, pt, rectangle } from './geometry.js';
 import { MACHINE_TYPES } from './post.js';
+import { defaultRotary, circumference } from './rotary/setup.js';
 import { sampleRelief, validateFacets } from './relief/model.js';
 
 export const FORMAT = 'open-route-project';
-const VERSION = 2;
+const VERSION = 3;
 const validatedReliefs = new WeakSet();
 export const MAX_SHAPES = 160;
 export const MAX_PROJECT_POINTS = 16000;
@@ -46,7 +47,7 @@ export function newProject() {
       { id: 'drill-3', name: '3 mm drill', kind: 'drill', diameter: 3, angle: 60, feed: 300, plunge: 100, stepdown: 1, stepover: 1, rpm: 10000 },
       { id: 'ball-3', name: '3.175 mm ball nose', kind: 'ball', diameter: 3.175, angle: 60, feed: 500, plunge: 110, stepdown: 1.5, stepover: 0.55, rpm: 16000 },
     ],
-    shapes: [], clamps: [], operations: [], relief: null,
+    shapes: [], clamps: [], operations: [], relief: null, rotary: null,
   };
 }
 
@@ -81,6 +82,19 @@ export function reliefDemoProject() {
   project.stock = { ...project.stock, width: 85, height: 65, thickness: 12 };
   project.relief = sampleRelief(project.stock);
   project.operations = [makeOperation('rough3d', [], project), makeOperation('finish3d', [], project)];
+  return project;
+}
+
+export function rotaryDemoProject() {
+  const project = newProject();
+  project.name = 'Rotary wave';
+  project.stock = { ...project.stock, width: 145, thickness: 6, material: 'Round hardwood blank' };
+  project.machine = { ...project.machine, post: 'linuxcnc' };
+  project.rotary = { ...defaultRotary };
+  const wrap = circumference(project.rotary);
+  project.shapes = Array.from({ length: 4 }, (_, k) => shape(`Wave ${k + 1}`,
+    Array.from({ length: 91 }, (_, i) => pt(12 + 120 * i / 90, wrap * ((k + 0.65) / 4) + 13 * Math.sin(i / 90 * Math.PI * 3))), false));
+  project.operations = [{ ...makeOperation('engrave', project.shapes.map(v => v.id), project), name: 'Wrap the wave', toolId: 'v-60' }];
   return project;
 }
 
@@ -125,7 +139,7 @@ export function validateProject(value) {
 
   const input = obj(value, 'project');
   oneOf(input.format, 'format', [FORMAT]);
-  oneOf(input.version, 'version', [1, VERSION]);
+  oneOf(input.version, 'version', [1, 2, VERSION]);
   const name = string(input.name, 'job name');
   const s = obj(input.stock, 'stock'), m = obj(input.machine, 'machine');
   const stock = {
@@ -142,6 +156,16 @@ export function validateProject(value) {
     spinUp: number(m.spinUp ?? 2, 'spindle dwell in seconds', 0, 60),
     mach3Dwell: oneOf(m.mach3Dwell ?? 's', 'Mach3 dwell units', ['s', 'ms']),
   };
+  let rotary = null;
+  if (input.rotary != null) {
+    const r = obj(input.rotary, 'rotary setup');
+    rotary = {
+      diameter: number(r.diameter, 'rotary stock diameter', 1, 1000),
+      direction: oneOf(r.direction, 'A-axis direction', ['positive', 'negative']),
+      maxAngle: number(r.maxAngle, 'A-axis travel in degrees', 1, 360),
+      maxAngularFeed: number(r.maxAngularFeed, 'A-axis cutting rate', 1, 36000),
+    };
+  }
   let pointsCount = 0;
   let relief = null;
   if (validatedReliefs.has(input.relief)) relief = input.relief;
@@ -220,7 +244,7 @@ export function validateProject(value) {
       } : {}) };
   });
   unique(operations.map(item => item.id), 'duplicate operation IDs');
-  return { format: FORMAT, version: VERSION, name, stock, machine, tools, shapes, clamps, operations, relief };
+  return { format: FORMAT, version: VERSION, name, stock, machine, tools, shapes, clamps, operations, relief, rotary };
 }
 
 export function encodeProject(project) {

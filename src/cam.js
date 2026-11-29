@@ -1,4 +1,6 @@
 import { bounds, dist, edges, EPS, mix, nestedRings, offsetPolygons, pt, scanlineSpans, segmentHitsBox } from './geometry.js';
+import { rotaryPostSupported } from './post.js';
+import { angleAt, workStock } from './rotary/setup.js';
 import { planVCarve } from './vcarve.js';
 import { variableRasterStrokes } from './raster.js';
 import { usesRelief, validateProject } from './project.js';
@@ -84,7 +86,8 @@ function withTabs(points, width) {
 }
 
 function operationPlan(project, operation) {
-  const { stock, machine, clamps } = project;
+  const { machine, clamps, rotary } = project;
+  const stock = workStock(project);
   const { kind, depth, startDepth, side, tabs, tabWidth, tabHeight } = operation;
   const tools = new Map(project.tools.map(t => [t.id, t]));
   const shapes = new Map(project.shapes.map(s => [s.id, s]));
@@ -96,6 +99,13 @@ function operationPlan(project, operation) {
   requireCondition(requiredTool ? tool.kind === requiredTool : tool.kind !== 'drill', 'Select the tool type required for this operation.');
   requireCondition(relief ? project.relief : targets.length, relief ? 'Import an STL relief in Design before planning this operation.' : 'Select at least one vector for this operation.');
   const maxDepth = relief ? reliefDepth(project.relief, operation) : startDepth + depth;
+  if (rotary) {
+    requireCondition(kind === 'engrave', 'Rotary jobs currently support centerline engraving. Disable the other operations before export.');
+    requireCondition(maxDepth < rotary.diameter / 2, 'The rotary cut reaches the center of the blank. Reduce the cut depth.');
+    requireCondition(targets.every(target => target.points.every(point =>
+      point.y >= -EPS && Math.abs(angleAt(point.y, rotary)) <= rotary.maxAngle + EPS)),
+      'A vector exceeds configured A-axis travel. Keep vectors between the seam and the angular travel limit.');
+  }
   requireCondition(maxDepth <= stock.thickness + EPS && maxDepth <= machine.depth + EPS, 'The requested depth exceeds the stock thickness or available machine Z travel.');
   requireCondition(Math.max(tool.feed, tool.plunge) <= machine.maxFeed, 'The tool feed or plunge exceeds the configured machine limit.');
   requireCondition(tool.rpm <= machine.maxRPM, 'The tool RPM exceeds the configured spindle limit.');
@@ -124,16 +134,21 @@ function operationPlan(project, operation) {
     if (type === 'cut') {
       const from = current ?? move;
       for (const end of [from, move]) {
-        requireCondition(end.x - cutterRadius >= MARGIN && end.y - cutterRadius >= MARGIN &&
-          end.x + cutterRadius <= stock.width - MARGIN && end.y + cutterRadius <= stock.height - MARGIN,
+        const insideWidth = end.x - cutterRadius >= MARGIN && end.x + cutterRadius <= stock.width - MARGIN;
+        const insideLength = rotary || (end.y - cutterRadius >= MARGIN && end.y + cutterRadius <= stock.height - MARGIN);
+        requireCondition(insideWidth && insideLength,
           'The cutter would leave the stock or configured work envelope. Move the vectors inward or use a smaller tool.');
       }
       for (const clamp of clamps) {
         requireCondition(!segmentHitsBox(from, move, clamp, radius + MARGIN), `The cutter would intersect ${clamp.name}. Move the keep-out or edit the toolpath.`);
       }
       const length = Math.hypot(move.x - from.x, move.y - from.y, z - from.z);
+      const linearMinutes = length / feed;
+      const angularMinutes = rotary ? Math.abs(angleAt(move.y - from.y, rotary)) / rotary.maxAngularFeed : 0;
+      const minutes = Math.max(linearMinutes, angularMinutes);
+      if (minutes > linearMinutes && length) move.feed = length / minutes;
       cutDistance += length;
-      seconds += length / feed * 60;
+      seconds += minutes * 60;
     }
     moves.push(move);
     current = move;
@@ -185,7 +200,7 @@ function operationPlan(project, operation) {
     for (const stroke of reliefStrokes(surface, region, operation, tool, passes, MAX_MOVES)) traceSurface(stroke);
     requireCondition(moves.length, 'There is no reachable material in this relief operation. Check the tool diameter, allowance and boundary margin.');
   } else if (kind === 'vcarve') {
-    requireCondition(targets.every(s => s.closed), 'V-carving needs a closed convex outline.');
+    requireCondition(targets.every(s => s.closed), 'V-carving needs closed outlines.');
     const strategy = planVCarve(targets, operation, tool);
     vcarveStrategy = strategy.kind;
     const cutPasses = depths(strategy.depth, tool.stepdown);
@@ -226,11 +241,15 @@ function operationPlan(project, operation) {
 
 export function planJob(source) {
   const project = validateProject(source);
-  const { stock, machine, clamps } = project;
+  const { machine, clamps, rotary } = project;
+  const stock = workStock(project);
   const blockers = [];
   const notes = [];
   const operations = [];
-  if (stock.width > machine.width || stock.height > machine.height) blockers.push('Stock exceeds the configured XY work envelope.');
+  if (stock.width > machine.width || (!rotary && stock.height > machine.height)) blockers.push(rotary ? 'Stock exceeds the configured axial work envelope.' : 'Stock exceeds the configured XY work envelope.');
+  if (rotary && !rotaryPostSupported(machine.post)) blockers.push('Choose the LinuxCNC or Mach3 Mill post for A-axis rotary engraving.');
+  if (rotary && clamps.length) blockers.push('Remove planar keep-outs from this rotary job and set the usable axial stock length between the fixtures.');
+  if (rotary) notes.push('Rotary output uses a non-wrapping A axis about X. Set G54 Y0 on the cylinder centerline, Z0 at the crown, and A0 at the seam.');
   if (stock.clearance > machine.clearance) blockers.push('Clearance height is above the configured positive Z travel.');
   if (clamps.some(c => c.x + c.width > stock.width || c.y + c.height > stock.height)) blockers.push('A keep-out extends beyond the stock footprint.');
   if (clamps.some(c => c.z + MARGIN >= stock.clearance)) blockers.push('Increase clearance Z above the tallest keep-out or adjust workholding.');

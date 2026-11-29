@@ -3,10 +3,12 @@ import '@fontsource-variable/space-grotesk';
 import './style.css';
 import morphdom from 'morphdom';
 import { bounds, dist, pathData, pt, rectangle, round } from './geometry.js';
-import { demoProject, drawingShape, encodeProject, id, makeOperation, newProject, OPERATIONS, reliefDemoProject, shape, usesRelief, validateProject } from './project.js';
+import { demoProject, drawingShape, encodeProject, id, makeOperation, newProject, OPERATIONS, reliefDemoProject, rotaryDemoProject, shape, usesRelief, validateProject } from './project.js';
 import { planJob } from './cam.js';
 import { outputFiles } from './post.js';
 import { nestProject } from './nesting/layout.js';
+import { angleAt, defaultRotary, workStock } from './rotary/setup.js';
+import { drawRotary } from './rotary/preview.js';
 import { importStl, modelBounds } from './relief/model.js';
 import { exportSvg, importFile, MAX_FILE_BYTES } from './exchange.js';
 import { drawModel, drawStock, simulationMoves } from './preview.js';
@@ -54,7 +56,8 @@ function message(text) {
 }
 
 function fitCamera() {
-  const { stock, shapes, relief } = state.project;
+  const { shapes, relief } = state.project;
+  const stock = workStock(state.project);
   const points = [pt(0, 0), pt(stock.width, stock.height), ...shapes.flatMap(s => s.points)];
   if (relief) {
     const b = modelBounds(relief);
@@ -105,7 +108,8 @@ function replace(project, { fit = false } = {}) {
   state.selected = state.selected.filter(key => project.shapes.some(s => s.id === key));
   if (!project.operations.some(o => o.id === state.operationId)) state.operationId = project.operations[0]?.id ?? null;
   state.fraction = 1;
-  if (!project.relief && state.view === 'model') state.view = 'paths';
+  if ((!project.relief && state.view === 'model') || (!project.rotary && state.view === 'rotary') ||
+      (project.rotary && (state.view === 'stock' || state.view === 'model'))) state.view = 'paths';
   if (fit) fitCamera();
   updatePlan();
   persist();
@@ -148,7 +152,7 @@ function closeDialog() {
 function renderDialog() {
   const { kind, data } = state.modal;
   const { title, description, body } = dialogBody(kind, state, data);
-  const editable = ['settings', 'tool', 'clamp'].includes(kind);
+  const editable = ['settings', 'tool', 'clamp', 'rotary'].includes(kind);
   dialog.innerHTML = `<div class="dialog-header"><h2 id="dialog-title">${title}</h2>
     ${button('close-dialog', '', 'x', 'icon-button', 'aria-label="Close dialog" title="Close dialog"')}</div>
     <p class="dialog-description">${escapeHtml(description)}</p>${body}
@@ -171,13 +175,14 @@ function applyModal() {
   const patch = Object.fromEntries(fields.map(el => [el.dataset.field.split('.')[1], valueOfField(el)]));
   const project = editableProject();
   if (key === 'machine') Object.assign(project.machine, patch);
+  else if (key === 'rotary') project.rotary = patch;
   else {
     const list = key === 'tool' ? project.tools : project.clamps;
     const existing = list.find(item => item.id === data.item.id);
     if (existing) Object.assign(existing, patch);
     else list.push({ ...data.item, ...patch });
   }
-  update(project);
+  update(project, { fit: key === 'rotary' });
   closeDialog();
   message('Settings saved.');
 }
@@ -208,6 +213,9 @@ function action(command, event) {
     case 'new': openDialog('new'); return;
     case 'blank-project': changeProject(newProject()); return;
     case 'demo-project': changeProject(demoProject()); return;
+    case 'rotary-demo-project': changeProject(rotaryDemoProject()); return;
+    case 'rotary-setup': openDialog('rotary', { item: project.rotary ?? { ...defaultRotary } }); return;
+    case 'disable-rotary': update({ ...project, rotary: null }, { fit: true }); closeDialog(); return;
     case 'relief-demo-project': changeProject(reliefDemoProject()); return;
     case 'remove-relief': update({ ...project, relief: null }); return;
     case 'preview-model':
@@ -272,7 +280,7 @@ function action(command, event) {
       state.polygonPoint = null;
       render();
       return;
-    case 'fit': fitCamera(); if (stageMode === 'stock' || stageMode === 'model') paintStage(true); else changeCamera(1); return;
+    case 'fit': fitCamera(); if (['stock', 'model', 'rotary'].includes(stageMode)) paintStage(true); else changeCamera(1); return;
     case 'zoom-in': changeCamera(1.22); return;
     case 'zoom-out': changeCamera(1 / 1.22); return;
     case 'shape': selectVector(argument, event?.shiftKey); render(); return;
@@ -453,7 +461,7 @@ filePicker.addEventListener('change', async () => {
     }
     if (/\.stl$/i.test(file.name)) {
       const buffer = await file.arrayBuffer();
-      const relief = importStl(buffer, file.name, state.project.stock);
+      const relief = importStl(buffer, file.name, workStock(state.project));
       const next = validateProject({ ...state.project, relief });
       state.page = 'design';
       state.designTab = 'relief';
@@ -523,9 +531,10 @@ function bindStage() {
   stage.addEventListener('pointermove', event => {
     const here = pointAt(event);
     if (!here) return;
-    const { stock } = state.project;
+    const stock = workStock(state.project);
     const offX = stock.origin === 'center' ? stock.width / 2 : 0, offY = stock.origin === 'center' ? stock.height / 2 : 0;
-    app.querySelector('#position').textContent = `X ${round(here.x - offX, 1)}   Y ${round(here.y - offY, 1)}`;
+    const transverse = state.project.rotary ? `A ${round(angleAt(here.y, state.project.rotary), 1)}°` : `Y ${round(here.y - offY, 1)}`;
+    app.querySelector('#position').textContent = `X ${round(here.x - offX, 1)}   ${transverse}`;
     if (state.mode === 'polygon') {
       state.polygonPoint = here;
       paintDraft();
@@ -619,12 +628,12 @@ function paintStage(initial = false) {
   const stage = app.querySelector('#stage');
   if (!stage) return;
   const view = state.page === 'preview' ? state.view : 'paths';
-  const is3d = view === 'stock' || view === 'model';
+  const is3d = ['stock', 'model', 'rotary'].includes(view);
   app.querySelector('#zoom-display').textContent = is3d ? '3D' : `${Math.round(state.camera.zoom * 100)}%`;
   for (const key of ['zoom-in', 'zoom-out']) app.querySelector(`[data-action="${key}"]`).disabled = is3d;
   if (is3d) {
     if (stageMode !== view) {
-      const label = view === 'model' ? 'Target relief surface' : 'Approximate isometric stock removal';
+      const label = { model: 'Target relief surface', stock: 'Approximate isometric stock removal', rotary: 'Wrapped A-axis toolpaths' }[view];
       stage.innerHTML = `<canvas id="stock-preview" aria-label="${label}"></canvas><p id="preview-error" hidden></p>`;
     }
     const canvas = stage.querySelector('canvas');
@@ -632,6 +641,7 @@ function paintStage(initial = false) {
     let problem = '';
     try {
       if (view === 'model') drawModel(canvas, state.project.relief);
+      else if (view === 'rotary') drawRotary(canvas, state.project, state.segments, state.fraction);
       else if (!drawStock(canvas, state.plan, state.segments, state.fraction)) {
         problem = 'The 3D preview limit was reached. Switch to Toolpaths to review cutter motion.';
       }
@@ -712,7 +722,7 @@ document.addEventListener('keydown', event => {
 
 let resizeFrame = 0;
 window.addEventListener('resize', () => {
-  if (stageMode !== 'stock' && stageMode !== 'model') return;
+  if (!['stock', 'model', 'rotary'].includes(stageMode)) return;
   cancelAnimationFrame(resizeFrame);
   resizeFrame = requestAnimationFrame(() => paintStage());
 });

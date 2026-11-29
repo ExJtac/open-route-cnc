@@ -245,3 +245,24 @@ test('the nesting preview interlocks concave parts and applying it is undoable',
   await page.getByRole('button', { name: 'Undo (⌘/Ctrl+Z)' }).click();
   await expect(tile).toHaveAttribute('d', /^M28,/);
 });
+
+test('the rotary sample previews wrapped paths and exports a LinuxCNC A-axis program', async ({ page }) => {
+  const errors = [];
+  page.on('pageerror', error => errors.push(error.message));
+  await page.goto('/');
+  await page.getByRole('button', { name: 'New', exact: true }).click();
+  await page.getByRole('button', { name: 'Sample rotary' }).click();
+  await expect(page.getByLabel('Project name')).toHaveValue('Rotary wave');
+  await expect(page.getByLabel('Unwrapped length')).toHaveValue('188.496');
+  await step(page, 'Preview').click();
+  await page.getByRole('button', { name: 'Rotary view' }).click();
+  await expect(page.getByLabel('Wrapped A-axis toolpaths')).toBeVisible();
+  await expect(page.locator('#preview-error')).toBeHidden();
+  await step(page, 'Export').click();
+  await page.getByRole('button', { name: 'Review G-code' }).click();
+  const code = await page.getByLabel('Generated G-code').textContent();
+  expect(code).toMatch(/G0 Y0\.0000/);
+  expect(code).toMatch(/G0 X12\.0000 A58\.50000/);
+  expect(code).toMatch(/G93\nG1 X[\d.]+ A[\d.]+ Z-0\.5000 F[\d.]+/);
+  expect(errors).toEqual([]);
+});
