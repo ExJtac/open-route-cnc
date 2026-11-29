@@ -48,6 +48,17 @@ test('pure axial and vertical feed use G94 after a rotary sweep', () => {
   assert.match(file.text, /A90\.00000 Z-0\.5000 F2\.000000\nG94\nG1 X52\.0000 Z-0\.5000 F650\.0000/);
 });
 
+test('a combined rotary program returns to G94 and retracts before the next toolpath', () => {
+  const project = testJob();
+  project.operations.push({ ...makeOperation('engrave', [project.shapes[0].id], project), name: 'Second pass' });
+  const plan = planJob(project);
+  assert.deepEqual(plan.blockers, []);
+  const [file] = outputFiles(plan, { combineAdjacent: true });
+  assert.match(file.text, /A90\.00000 Z-0\.5000 F2\.000000\nG0 Z6\.0000\nG94\nG0 Z6\.0000\n\(02 Second pass\)\nG0 X25\.4000 A0\.00000\nG1 Z-0\.5000 F150\.0000\nG93/);
+  assert.equal(file.text.match(/^G0 Y0\.0000$/gm).length, 1);
+  assert.equal(file.text.match(/^M2$/gm).length, 1);
+});
+
 test('rotary jobs fail closed on incompatible setup, travel, and non-engraving operations', () => {
   const project = testJob('grbl');
   assert.match(planJob(project).blockers[0], /LinuxCNC or Mach3/);

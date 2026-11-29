@@ -5,7 +5,7 @@ import morphdom from 'morphdom';
 import { bounds, dist, pathData, pt, rectangle, round } from './geometry.js';
 import { demoProject, drawingShape, encodeProject, id, makeOperation, newProject, OPERATIONS, reliefDemoProject, rotaryDemoProject, shape, usesRelief, validateProject } from './project.js';
 import { planJob } from './cam.js';
-import { outputFiles } from './post.js';
+import { canCombineToolpaths, outputFiles } from './post.js';
 import { nestProject } from './nesting/layout.js';
 import { MAX_CFB_BYTES } from './crv/compound.js';
 import { inspectCrv } from './crv/inspect.js';
@@ -382,7 +382,11 @@ function action(command, event) {
     case 'remove-clamp': update({ ...project, clamps: project.clamps.filter(c => c.id !== argument) }); return;
     case 'restart': stopPlayback(); setProgress(0); updatePlayButton(); return;
     case 'play': state.playing ? stopPlayback() : startPlayback(); updatePlayButton(); return;
-    case 'review-export': openDialog('review', { files: outputFiles(state.plan), fileIndex: 0, approved: false }); return;
+    case 'review-export': {
+      const plan = state.plan;
+      openDialog('review', { plan, files: outputFiles(plan), canCombine: canCombineToolpaths(plan), layout: 'separate', fileIndex: 0, approved: false });
+      return;
+    }
     case 'download-gcode': {
       if (!state.modal.data.approved) return;
       const file = state.modal.data.files[state.modal.data.fileIndex];
@@ -423,7 +427,12 @@ document.addEventListener('change', event => {
     if (dialog.contains(element)) {
       if (field.startsWith('review.')) {
         const data = state.modal.data;
-        if (field === 'review.file') {
+        if (field === 'review.layout') {
+          const files = outputFiles(data.plan, { combineAdjacent: value === 'combined' });
+          Object.assign(data, { files, layout: value, fileIndex: 0, approved: false });
+          renderDialog();
+          dialog.querySelector('[data-field="review.layout"]').focus();
+        } else if (field === 'review.file') {
           data.fileIndex = Number(value);
           dialog.querySelector('pre').textContent = data.files[data.fileIndex].text;
         } else {

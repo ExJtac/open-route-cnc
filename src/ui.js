@@ -259,7 +259,7 @@ function previewPanel(state) {
 function exportPanel({ plan, project }) {
   return section('Machine output', `<div class="machine-card"><span class="machine-icon">${icon('cpu')}</span><div>
     <strong>${MACHINE_TYPES.find(m => m.id === project.machine.post).label}</strong><small>${project.machine.units === 'mm' ? 'Millimeters' : 'Inches'} · G54 · ${project.machine.spindle === 'manual' ? 'Manual spindle' : 'Controller spindle'}</small></div>
-    ${compactIcon('settings', 'Edit machine', 'settings-2')}</div><p>Each toolpath exports to its own file. Run them in the listed order with the specified tool.</p>`) +
+    ${compactIcon('settings', 'Edit machine', 'settings-2')}</div><p>Run the numbered files in order with the specified tool.</p>`) +
     section('Ready to review', checks(plan) + `<div class="key-list">${plan.operations.map((o, i) => `<div><span>${i + 1}.</span><span>${h(o.operation.name)}<small>${h(o.tool.name)}</small></span></div>`).join('')}</div>
     ${plan.notes.map(note => `<p>${h(note)}</p>`).join('')}
     ${button('review-export', 'Review G-code', 'arrow-down-to-line', 'primary wide', plan.blockers.length ? 'disabled' : '')}`);
@@ -400,8 +400,10 @@ export function dialogBody(kind, state, data = {}) {
       ${button('rotary-demo-project', 'Sample rotary', 'axis-3d', 'outline wide')}</div>` };
   if (kind === 'review') {
     const selected = data.files[data.fileIndex];
+    const layouts = [['separate', 'One file per toolpath'], ['combined', 'Combine adjacent toolpaths with the same tool']];
     return { title: 'Review machine files', description: `Confirm G54, tool, workholding, spindle and Z clearance in the controller. The program clears G92 offsets. ${project.rotary ? 'Verify non-wrapping A, the seam, cylinder centerline and crown. ' : ''}${toolLengthInstruction(project.machine.post)}`,
-      body: `${select('Toolpath file', 'review.file', String(data.fileIndex), data.files.map((f, index) => [String(index), f.name]))}
+      body: `${data.canCombine ? select('Program layout', 'review.layout', data.layout, layouts) : ''}
+        ${select('Toolpath file', 'review.file', String(data.fileIndex), data.files.map((f, index) => [String(index), f.name]))}
         <pre class="gcode" tabindex="0" aria-label="Generated G-code">${h(selected.text)}</pre>
         <label class="check-control"><input data-field="review.approved" type="checkbox" ${data.approved ? 'checked' : ''}><span>I checked these job settings for my machine.</span></label>
         ${button('download-gcode', 'Download selected file', 'arrow-down-to-line', 'primary wide', data.approved ? '' : 'disabled')}` };
@@ -413,6 +415,6 @@ export function dialogBody(kind, state, data = {}) {
     body: `<ol class="help-list"><li><strong>Design</strong><span>Draw or import SVG and DXF vectors. Open an STL under 3D relief to adjust its placement and size.</span></li>
       <li><strong>Toolpaths</strong><span>Select one or more vectors, choose a strategy, and check tools, feeds, depths and cut order.</span></li>
       <li><strong>Preview</strong><span>Play through cutter motion or inspect the approximate 3D stock.</span></li>
-      <li><strong>Export</strong><span>Choose a post processor, review the G-code, and save each operation for transfer to your controller.</span></li></ol>
+      <li><strong>Export</strong><span>Choose a post processor, review the G-code, and save the numbered files for transfer to your controller.</span></li></ol>
       <div class="shortcut-list"><kbd>V</kbd> Select <kbd>R</kbd> Rectangle <kbd>C</kbd> Circle <kbd>L</kbd> Line <kbd>P</kbd> Polygon <kbd>H</kbd> Pan <kbd>Esc</kbd> Cancel</div>` };
 }

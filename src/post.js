@@ -28,7 +28,22 @@ export function toolLengthInstruction(post) {
     : 'The program cancels tool length compensation. Set the work zero with the actual cutter installed.';
 }
 
-export function outputFiles(plan) {
+function programGroups(operations, combineAdjacent) {
+  const groups = [];
+  for (const [index, item] of operations.entries()) {
+    const last = groups.at(-1);
+    const entry = { ...item, index: String(index + 1).padStart(2, '0') };
+    if (combineAdjacent && last?.[0].tool.id === item.tool.id) last.push(entry);
+    else groups.push([entry]);
+  }
+  return groups;
+}
+
+export function canCombineToolpaths(plan) {
+  return programGroups(plan.operations, true).length < plan.operations.length;
+}
+
+export function outputFiles(plan, { combineAdjacent = false } = {}) {
   if (plan.blockers.length || !plan.operations.length) throw new Error('Resolve all toolpath checks before exporting.');
   const { stock, machine, name, rotary } = plan.project;
   const post = POSTS[machine.post];
@@ -41,37 +56,13 @@ export function outputFiles(plan) {
   const offsetY = stock.origin === 'center' ? stock.height / 2 : 0;
   const comment = value => value.normalize('NFKD').replace(/[^a-zA-Z0-9_. /,+-]/g, '').trim();
   const slug = value => comment(value).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 45);
-  return plan.operations.map(({ operation, tool, moves }, i) => {
-    const index = String(i + 1).padStart(2, '0');
-    const lines = [
-      `(OpenRoute CNC - ${comment(name)})`,
-      `(${index} ${comment(operation.name)} - ${comment(tool.name)})`,
-      rotary ? `(Rotary G54 X ${stock.origin}, Y0 centerline, Z0 crown, A0 seam)` : `(G54 origin ${stock.origin}, Z zero at stock top)`,
-      '(Check fixture, work offset, tool and program in your controller)',
-      machine.units === 'in' ? 'G20' : 'G21',
-      ...post.start,
-      'G92.1',
-    ];
-    if (post.toolLength === 'tracked') lines.splice(3, 0, '(Verify the active tool and its measured length offset)');
-    if (post.dwell === 'configured' && machine.spindle === 'controlled' && machine.spinUp) {
-      lines.splice(3, 0, `(Mach3 G04 dwell parameter uses ${milliseconds ? 'milliseconds' : 'seconds'})`);
-    }
-    lines.push('M5', `G0 Z${coord(stock.clearance)}`);
-    if (rotary) lines.push('(Verify non-wrapping absolute A in degrees about X)', `G0 Y${coord(0)}`);
-    if (machine.spindle === 'controlled') {
-      lines.push(`M3 S${Math.round(tool.rpm)}`);
-      if (machine.spinUp) {
-        const delay = milliseconds ? Math.round(machine.spinUp * 1000) : machine.spinUp.toFixed(3);
-        lines.push(`G4 P${delay}`);
-      }
-    }
-    else lines.push(`(Set manual spindle to configured ${Math.round(tool.rpm)} RPM before running)`);
+  const angle = y => {
+    const degrees = angleAt(y, rotary);
+    return (Math.abs(degrees) < 0.000005 ? 0 : degrees).toFixed(5);
+  };
+  function appendMoves(lines, moves) {
     let previous = null;
     let inverse = false;
-    const angle = y => {
-      const degrees = angleAt(y, rotary);
-      return (Math.abs(degrees) < 0.000005 ? 0 : degrees).toFixed(5);
-    };
     for (const move of moves) {
       const rotates = rotary && move.type === 'cut' && previous && angle(previous.y) !== angle(move.y);
       if (move.type === 'cut' && Boolean(rotates) !== inverse) {
@@ -93,7 +84,41 @@ export function outputFiles(plan) {
       previous = move;
     }
     if (inverse) lines.push('G94');
+  }
+  return programGroups(plan.operations, combineAdjacent).map(group => {
+    const [{ operation, tool, index }] = group;
+    const combined = group.length > 1;
+    const range = combined ? `${index}-${group.at(-1).index}` : index;
+    const lines = [
+      `(OpenRoute CNC - ${comment(name)})`,
+      `(${range} ${combined ? 'Toolpaths' : comment(operation.name)} - ${comment(tool.name)})`,
+      rotary ? `(Rotary G54 X ${stock.origin}, Y0 centerline, Z0 crown, A0 seam)` : `(G54 origin ${stock.origin}, Z zero at stock top)`,
+      '(Check fixture, work offset, tool and program in your controller)',
+      machine.units === 'in' ? 'G20' : 'G21',
+      ...post.start,
+      'G92.1',
+    ];
+    if (post.toolLength === 'tracked') lines.splice(3, 0, '(Verify the active tool and its measured length offset)');
+    if (post.dwell === 'configured' && machine.spindle === 'controlled' && machine.spinUp) {
+      lines.splice(3, 0, `(Mach3 G04 dwell parameter uses ${milliseconds ? 'milliseconds' : 'seconds'})`);
+    }
+    lines.push('M5', `G0 Z${coord(stock.clearance)}`);
+    if (rotary) lines.push('(Verify non-wrapping absolute A in degrees about X)', `G0 Y${coord(0)}`);
+    if (machine.spindle === 'controlled') {
+      lines.push(`M3 S${Math.round(tool.rpm)}`);
+      if (machine.spinUp) {
+        const delay = milliseconds ? Math.round(machine.spinUp * 1000) : machine.spinUp.toFixed(3);
+        lines.push(`G4 P${delay}`);
+      }
+    }
+    else lines.push(`(Set manual spindle to configured ${Math.round(tool.rpm)} RPM before running)`);
+    for (const [position, item] of group.entries()) {
+      if (position) lines.push(`G0 Z${coord(stock.clearance)}`);
+      if (combined) lines.push(`(${item.index} ${comment(item.operation.name)})`);
+      appendMoves(lines, item.moves);
+    }
     lines.push('M5', post.end);
-    return { name: `${slug(name) || 'job'}-${index}-${slug(operation.name) || 'operation'}.${post.extension}`, text: lines.join('\n') + '\n', operation, tool };
+    const label = combined ? slug(tool.name) || 'tool' : slug(operation.name) || 'operation';
+    return { name: `${slug(name) || 'job'}-${range}-${label}.${post.extension}`, text: lines.join('\n') + '\n', operation, tool };
   });
 }

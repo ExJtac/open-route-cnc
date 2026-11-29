@@ -39,6 +39,30 @@ test('sample job previews actual moves and exports a reviewed Grbl file', async 
   expect(errors).toEqual([]);
 });
 
+test('review can combine adjacent same-tool toolpaths and downloads the ordered Grbl program', async ({ page }) => {
+  await page.goto('/');
+  await step(page, 'Export').click();
+  await page.getByRole('button', { name: 'Review G-code' }).click();
+  const filePicker = page.getByLabel('Toolpath file');
+  await expect(filePicker.locator('option')).toHaveCount(4);
+  await page.getByLabel('I checked these job settings for my machine.').check();
+  await page.getByLabel('Program layout').selectOption('combined');
+  await expect(filePicker.locator('option')).toHaveCount(3);
+  await expect(page.getByRole('button', { name: 'Download selected file' })).toBeDisabled();
+  await filePicker.selectOption('1');
+  const preview = page.getByLabel('Generated G-code');
+  await expect(preview).toContainText('(02 Engrave contour lines)');
+  await expect(preview).toContainText('(03 Carve makers mark)');
+  await page.getByLabel('I checked these job settings for my machine.').check();
+  const download = page.waitForEvent('download');
+  await page.getByRole('button', { name: 'Download selected file' }).click();
+  const file = await download;
+  expect(file.suggestedFilename()).toBe('contour-tray-02-03-60-v-bit.nc');
+  expect(await readFile(await file.path(), 'utf8')).toBe(await preview.textContent());
+  await page.getByLabel('Program layout').selectOption('separate');
+  await expect(filePicker.locator('option')).toHaveCount(4);
+});
+
 test('a new project draws, edits, saves, and reloads a vector without losing drafts', async ({ page }) => {
   await page.goto('/');
   await page.getByRole('button', { name: 'New', exact: true }).click();

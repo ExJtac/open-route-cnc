@@ -11,7 +11,9 @@ Open the HTML file from the [GitHub release](https://github.com/ExJtac/open-rout
 1. **Design.** Set stock, clearance, work origin, and machine envelope. Draw a rectangle, circle, line, or polygon. Drag vectors to move them, or use the Vectors panel for numeric position and dimensions. Shift-click to select multiple vectors.
 2. **Toolpaths.** Assign selected vectors, set cutting depth and tool, and put the operations in machining order. Use the tool library to set feed, plunge, stepdown, stepover, and spindle speed.
 3. **Preview.** Scrub programmed motion or inspect the approximate isometric stock. Feed time excludes travel, acceleration, dwell, and tool changes.
-4. **Export.** Choose your controller and millimeters or inches. Review the G-code and download each operation separately. Use the listed order, the correct tool, and a verified G54 with Z zero on the stock top. Output clears G92 offsets. Use the post-specific tool-length instructions shown during export. Confirm machine fit, cutter reach, workholding, spindle setup, and clearance in your controller before any live cut.
+4. **Export.** Choose your controller and millimeters or inches. Review the G-code and download the numbered files. Use the listed order, the correct tool, and a verified G54 with Z zero on the stock top. Output clears G92 offsets. Use the post-specific tool-length instructions shown during export. Confirm machine fit, cutter reach, workholding, spindle setup, and clearance in your controller before any live cut.
+
+When consecutive toolpaths use the same tool, choose **Review G-code → Program layout → Combine adjacent toolpaths with the same tool**. Each combined file covers the range of toolpath numbers shown in its name. Toolpaths run in the order shown in the planner, with a clearance move between them. Each tool change begins a new file.
 
 Save **.oroute** to keep a portable project that includes the drawing, stock, workholding, settings, tools, and operation order. Open it to replace the current draft, or import an SVG or DXF to add vectors to the draft. The workbench opens OpenRoute project versions 1 through 4.
 
@@ -28,7 +30,7 @@ Save **.oroute** to keep a portable project that includes the drawing, stock, wo
 | V-carve | Automatic selection between medial paths for small convex outlines and bounded raster cuts for concave outlines or outlines with nested holes. |
 | 3D relief | Binary and ASCII STL top-surface projection, positioned XY and scaled relief depth, flat-end roughing, layered ball-nose finishing, stock and vector machining boundaries, and an isometric target view. |
 | Workholding | Rectangular keep-outs inside the stock, cutter-sweep checks for those regions, and clearance checks against their entered heights. |
-| Posts | Grbl 1.1, grblHAL, FluidNC, LinuxCNC, Mach3 Mill, and MASSO G3. Each operation gets a separate file for standard three-axis milling. |
+| Posts | Grbl 1.1, grblHAL, FluidNC, LinuxCNC, Mach3 Mill, and MASSO G3. Export individual toolpaths or combine consecutive toolpaths that use one tool. |
 
 Design dimensions are millimeters. Curves are tessellated for machining. Closed vectors retain their closure, and the cutter compensation engine works on a 0.001 mm integer grid. Stock preview samples the cutter path on a raster, so details smaller than a cell are approximate. Start depth below the stock top assumes the material above that plane has already been cleared. Machine control, rotary relief machining, undercuts, multi-sheet nesting, and full native Vectric project editing are outside this release.
 

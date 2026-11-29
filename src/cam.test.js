@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { planJob } from './cam.js';
-import { outputFiles } from './post.js';
+import { canCombineToolpaths, outputFiles } from './post.js';
 import { bounds, rectangle, pt } from './geometry.js';
 import { demoProject, encodeProject, makeOperation, newProject, shape, validateProject } from './project.js';
 import { importDxf } from './exchange.js';
@@ -23,6 +23,34 @@ test('the demo completes every enabled operation and round-trips its portable pr
   assert.equal(plan.operations.length, 4);
   assert.ok(plan.moves > 2000);
   assert.match(plan.notes[0], /already been cleared/);
+});
+
+test('same-tool export combines only adjacent enabled toolpaths and keeps independent program boundaries', () => {
+  const project = demoProject();
+  project.machine.spindle = 'controlled';
+  project.machine.spinUp = 1.5;
+  const plan = planJob(project);
+  assert.deepEqual(plan.blockers, []);
+  assert.equal(canCombineToolpaths(plan), true);
+  const separate = outputFiles(plan);
+  const files = outputFiles(plan, { combineAdjacent: true });
+  assert.deepEqual(files.map(file => file.name), [separate[0].name, 'contour-tray-02-03-60-v-bit.nc', separate[3].name]);
+  assert.deepEqual(files[0], separate[0]);
+  assert.deepEqual(files[2], separate[3]);
+  const code = files[1].text;
+  assert.deepEqual(code.match(/^M[235][^\n]*$/gm), ['M5', 'M3 S16000', 'M5', 'M2']);
+  assert.equal(code.match(/^G4 P1\.500$/gm).length, 1);
+  assert.match(code, /\(02 Engrave contour lines\)[\s\S]+G0 Z6\.0000\n\(03 Carve makers mark\)\nG0 X/);
+  const cutLines = text => text.match(/^G1 .+$/gm);
+  assert.deepEqual(cutLines(code), [...cutLines(separate[1].text), ...cutLines(separate[2].text)]);
+
+  const [, engraving, carving, profile] = project.operations;
+  project.operations = [engraving, profile, carving];
+  const separated = planJob(project);
+  assert.equal(canCombineToolpaths(separated), false);
+  assert.deepEqual(outputFiles(separated, { combineAdjacent: true }), outputFiles(separated));
+  profile.enabled = false;
+  assert.equal(outputFiles(planJob(project), { combineAdjacent: true }).length, 1);
 });
 
 test('outside profiles offset by cutter radius and tabs hold material on the final pass', () => {
