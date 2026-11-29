@@ -4,7 +4,7 @@ import { defaultRotary, circumference } from './rotary/setup.js';
 import { sampleRelief, validateFacets } from './relief/model.js';
 
 export const FORMAT = 'open-route-project';
-const VERSION = 3;
+const VERSION = 4;
 const validatedReliefs = new WeakSet();
 export const MAX_SHAPES = 160;
 export const MAX_PROJECT_POINTS = 16000;
@@ -29,6 +29,7 @@ export function makeOperation(kind, shapeIds, project) {
     id: id(), name: OPERATIONS[kind].label, kind, shapeIds, toolId: tool.id,
     depth: kind === 'engrave' ? 0.5 : kind === 'vcarve' ? 3 : 2,
     startDepth: 0, side: 'outside', tabs: false, tabWidth: 10, tabHeight: 2, enabled: true,
+    ...(kind === 'profile' ? { rampLength: 0 } : {}),
     ...(kind === 'vcarve' ? { vcarveMode: 'auto', vcarveResolution: 0.4 } : {}),
     ...(usesRelief(kind) ? { rasterAxis: kind === 'rough3d' ? 'x' : 'y', margin: 2.5,
       boundary: shapeIds.length ? 'vectors' : 'model', boundaryAllowance: 0,
@@ -139,7 +140,7 @@ export function validateProject(value) {
 
   const input = obj(value, 'project');
   oneOf(input.format, 'format', [FORMAT]);
-  oneOf(input.version, 'version', [1, 2, VERSION]);
+  oneOf(input.version, 'version', [1, 2, 3, VERSION]);
   const name = string(input.name, 'job name');
   const s = obj(input.stock, 'stock'), m = obj(input.machine, 'machine');
   const stock = {
@@ -230,6 +231,7 @@ export function validateProject(value) {
       side: oneOf(o.side, 'profile side', ['outside', 'inside', 'on']), tabs: bool(o.tabs, 'tabs flag'),
       tabWidth: number(o.tabWidth, 'tab width', 0.1, 1000), tabHeight: number(o.tabHeight, 'tab height', 0.1, 500),
       enabled: bool(o.enabled, 'enabled flag'),
+      ...(kind === 'profile' ? { rampLength: number(o.rampLength ?? 0, 'profile ramp length', 0, 10000) } : {}),
       ...(kind === 'vcarve' ? {
         vcarveMode: oneOf(o.vcarveMode ?? 'medial', 'V-carve strategy', ['auto', 'medial', 'raster']),
         vcarveResolution: number(o.vcarveResolution ?? 0.4, 'V-carve sampling distance', 0.02, 25),

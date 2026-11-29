@@ -85,10 +85,32 @@ function withTabs(points, width) {
   return result;
 }
 
+function profileRamp(path, rampLength, tabSegments) {
+  const segments = tabSegments ?? edges(path.points, path.closed).map(([, position]) => ({ position }));
+  const steps = [];
+  let from = path.points[0];
+  let distance = 0;
+  for (const { position, tab } of segments) {
+    const length = dist(from, position);
+    if (length > EPS) {
+      if (distance + length >= rampLength - EPS) {
+        const ratio = Math.min(1, (rampLength - distance) / length);
+        return [...steps, { position: mix(from, position, ratio), fraction: 1 }];
+      }
+      distance += length;
+      steps.push({ position, fraction: distance / rampLength });
+      from = position;
+    }
+    if (tab === true) break;
+  }
+  throw new Error(tabSegments ? 'Shorten the profile ramp so it ends before the first tab.' :
+    'Shorten the profile ramp so it fits along the cut path.');
+}
+
 function operationPlan(project, operation) {
   const { machine, clamps, rotary } = project;
   const stock = workStock(project);
-  const { kind, depth, startDepth, side, tabs, tabWidth, tabHeight } = operation;
+  const { kind, depth, startDepth, side, tabs, tabWidth, tabHeight, rampLength } = operation;
   const tools = new Map(project.tools.map(t => [t.id, t]));
   const shapes = new Map(project.shapes.map(s => [s.id, s]));
   const tool = tools.get(operation.toolId);
@@ -158,10 +180,24 @@ function operationPlan(project, operation) {
     at(start, stock.clearance, 'rapid');
     at(start, z, 'cut', tool.plunge);
   };
-  const trace = (path, z) => {
+  const cutSlope = (point, z) => {
+    const dz = Math.abs(z - current.z);
+    const feed = dz ? Math.min(tool.feed, tool.plunge * Math.hypot(dist(current, point), dz) / dz) : tool.feed;
+    at(point, z, 'cut', feed);
+  };
+  const tabZ = -(stock.thickness - tabHeight);
+  const tabPaths = new Map();
+  const rampPaths = new Map();
+  const trace = (path, z, entryZ) => {
     const start = path.points[0];
-    plunge(start, z);
-    const tabZ = -(stock.thickness - tabHeight);
+    const ramp = rampPaths.get(path);
+    if (ramp) {
+      plunge(start, entryZ);
+      for (const { position, fraction } of ramp) cutSlope(position, z + (entryZ - z) * (1 - fraction));
+      // Return over the same segments at depth before tracing the full profile.
+      for (let i = ramp.length - 2; i >= 0; i--) at(ramp[i].position, z, 'cut', tool.feed);
+      at(start, z, 'cut', tool.feed);
+    } else plunge(start, z);
     if (tabs && kind === 'profile' && z < tabZ) {
       const segments = tabPaths.get(path);
       let currentZ = z;
@@ -180,17 +216,10 @@ function operationPlan(project, operation) {
 
   const traceSurface = ([start, ...points]) => {
     plunge(start, start.z);
-    let previous = start;
-    for (const point of points) {
-      const dz = Math.abs(point.z - previous.z);
-      const feed = dz ? Math.min(tool.feed, tool.plunge * Math.hypot(dist(previous, point), dz) / dz) : tool.feed;
-      at(point, point.z, 'cut', feed);
-      previous = point;
-    }
+    for (const point of points) cutSlope(point, point.z);
   };
 
   const passes = kind === 'vcarve' ? [] : depths(relief ? maxDepth : depth, tool.stepdown);
-  const tabPaths = new Map();
   if (relief) {
     const surface = prepareSurface(project.relief);
     region = reliefRegion(surface.bounds, operation, stock, tool, targets);
@@ -233,7 +262,14 @@ function operationPlan(project, operation) {
     if (tabs && kind === 'profile') {
       for (const path of paths) tabPaths.set(path, withTabs(path.points, tabWidth));
     }
-    for (const pass of passes) for (const path of paths) trace(path, -(startDepth + pass));
+    if (rampLength) {
+      requireCondition(rampLength >= 0.1, 'Enter a profile ramp length of at least 0.1 mm, or enter 0 for a plunge.');
+      for (const path of paths) rampPaths.set(path, profileRamp(path, rampLength, -maxDepth < tabZ ? tabPaths.get(path) : undefined));
+    }
+    for (const [index, pass] of passes.entries()) {
+      const entryZ = -(startDepth + (passes[index - 1] ?? 0));
+      for (const path of paths) trace(path, -(startDepth + pass), entryZ);
+    }
   }
   at(current, stock.clearance, 'lift');
   return { operation, tool, moves, cutDistance, seconds, ...(vcarveStrategy ? { vcarveStrategy } : {}), ...(region ? { region } : {}) };

@@ -13,7 +13,7 @@ Open the HTML file from the [GitHub release](https://github.com/ExJtac/open-rout
 3. **Preview.** Scrub programmed motion or inspect the approximate isometric stock. Feed time excludes travel, acceleration, dwell, and tool changes.
 4. **Export.** Choose your controller and millimeters or inches. Review the G-code and download each operation separately. Use the listed order, the correct tool, and a verified G54 with Z zero on the stock top. Output clears G92 offsets. Use the post-specific tool-length instructions shown during export. Confirm machine fit, cutter reach, workholding, spindle setup, and clearance in your controller before any live cut.
 
-Save **.oroute** to keep a portable project that includes the drawing, stock, workholding, settings, tools, and operation order. Open it to replace the current draft, or import an SVG or DXF to add vectors to the draft. Version 1 OpenRoute projects open in the updated workbench.
+Save **.oroute** to keep a portable project that includes the drawing, stock, workholding, settings, tools, and operation order. Open it to replace the current draft, or import an SVG or DXF to add vectors to the draft. The workbench opens OpenRoute project versions 1 through 4.
 
 ## Supported work
 
@@ -22,7 +22,7 @@ Save **.oroute** to keep a portable project that includes the drawing, stock, wo
 | Design | Drag-to-draw primitives, polygon clicks, multi-selection, move, duplicate, delete, numeric bounds, undo and redo |
 | SVG | Planar paths, lines, polylines, polygons, rectangles, circles, and ellipses with transforms. SVG export preserves scale and writes project centerlines and outlines. Convert text and symbols to paths before import. Styles that hide or clip geometry require flattening. |
 | DXF | ASCII DXF model-space lines, circular arcs, circles, and planar polylines, including bulges. Unitless files use millimeters. Unsupported entity types stop import. |
-| Profile | On-line, inside, and outside tool-center paths with optional four tabs. Offset profiles account for nested outlines and order inner outlines before outer ones. |
+| Profile | On-line, inside, and outside tool-center paths with optional ramps and four tabs. Offset profiles account for nested outlines and order inner outlines before outer ones. |
 | Pocket | Flat-end-mill raster clearing with a boundary finish and island preservation. Cutter radius limits what can be cleared near narrow features and inside corners. |
 | Engrave and drill | Fixed-depth line engraving and peck drilling at selected vector bounding-box centers. |
 | V-carve | Automatic selection between medial paths for small convex outlines and bounded raster cuts for concave outlines or outlines with nested holes. |
@@ -31,6 +31,8 @@ Save **.oroute** to keep a portable project that includes the drawing, stock, wo
 | Posts | Grbl 1.1, grblHAL, FluidNC, LinuxCNC, Mach3 Mill, and MASSO G3. Each operation gets a separate file for standard three-axis milling. |
 
 Design dimensions are millimeters. Curves are tessellated for machining. Closed vectors retain their closure, and the cutter compensation engine works on a 0.001 mm integer grid. Stock preview samples the cutter path on a raster, so details smaller than a cell are approximate. Start depth below the stock top assumes the material above that plane has already been cleared. Machine control, rotary relief machining, undercuts, multi-sheet nesting, and full native Vectric project editing are outside this release.
+
+Set **Ramp length** on a profile to descend along the tool centerline over that distance on each pass. The cut starts from the previous pass depth, observes the tool’s vertical feed limit, and finishes the full profile at the new depth. A ramp on a tabbed through-cut must fit before its first tab. Set the length to zero for a straight plunge.
 
 ## Machine a 3D relief
 

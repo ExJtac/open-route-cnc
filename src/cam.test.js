@@ -40,6 +40,44 @@ test('outside profiles offset by cutter radius and tabs hold material on the fin
   assert.equal(Math.min(...cuts.map(m => m.z)), -15);
 });
 
+test('profile ramp follows corners, completes the cut at depth, and limits vertical feed', () => {
+  const project = fixture('profile', rectangle(30, 30, 5, 20));
+  Object.assign(project.operations[0], { side: 'on', depth: 3, rampLength: 8 });
+  const plan = planJob(project);
+  assert.deepEqual(plan.blockers, []);
+  const cuts = plan.operations[0].moves.filter(move => move.type === 'cut');
+  assert.deepEqual(cuts.slice(0, 6).map(({ x, y, z }) => [x, y, z + 0]), [
+    [30, 30, 0], [35, 30, -1.25], [35, 33, -2], [35, 30, -2], [30, 30, -2], [35, 30, -2],
+  ]);
+  const nextPass = cuts.findIndex(move => move.z < -2);
+  assert.deepEqual(cuts.slice(nextPass - 1, nextPass + 2).map(({ x, y, z }) => [x, y, z]), [
+    [30, 30, -2], [35, 30, -2.625], [35, 33, -3],
+  ]);
+  approx(cuts[1].feed * 1.25 / Math.hypot(5, 1.25), project.tools[0].plunge, 1e-9);
+  assert.match(outputFiles(plan)[0].text, /G1 X35\.0000 Y30\.0000 Z-1\.2500 F618\.4658/);
+  assert.equal(JSON.parse(encodeProject(project)).operations[0].rampLength, 8);
+  project.version = 3;
+  delete project.operations[0].rampLength;
+  assert.equal(planJob(project).operations[0].moves.find(move => move.type === 'cut').z, -2);
+});
+
+test('profile ramps preserve tabs and block entries that cannot fit', () => {
+  const project = fixture('profile');
+  Object.assign(project.operations[0], { side: 'on', depth: 15, tabs: true, tabWidth: 8, rampLength: 5 });
+  const plan = planJob(project);
+  assert.deepEqual(plan.blockers, []);
+  const final = plan.operations[0].moves.filter(move => move.type === 'cut' && move.z === -15);
+  assert.ok(final.some(move => move.x === 35 && move.y === 30));
+  assert.ok(final.every(move => move.y !== 30 || move.x <= 38.5 || move.x >= 46.5));
+  assert.ok(plan.operations[0].moves.some(move => move.x === 46.5 && move.y === 30 && move.z === -13));
+  project.operations[0].rampLength = 10;
+  assert.match(planJob(project).blockers[0], /ends before the first tab/);
+  project.operations[0].tabs = false;
+  project.shapes[0].closed = false;
+  project.operations[0].rampLength = 81;
+  assert.match(planJob(project).blockers[0], /fits along the cut path/);
+});
+
 test('nested outlines reverse profile compensation and cut inner edges first', () => {
   const project = fixture('profile');
   const hole = shape('Hole', rectangle(40, 35, 10, 10), true);

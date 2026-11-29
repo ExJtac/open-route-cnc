@@ -212,6 +212,7 @@ function operationForm(state, o) {
       (o.vcarveMode === 'auto' && resolved ? `<div class="operation-meta"><span>Automatic uses ${resolved === 'medial' ? 'medial' : 'raster'} carving for these outlines.</span></div>` : '') +
       (o.vcarveMode === 'medial' ? '' : num('Raster sampling distance', p + 'vcarveResolution', o.vcarveResolution)) : ''}
     ${o.kind === 'profile' ? select('Cut side', p + 'side', o.side, [['outside', 'Outside outline'], ['inside', 'Inside outline'], ['on', 'On line']]) +
+      num('Ramp length (0 for plunge)', p + 'rampLength', o.rampLength) +
       `<label class="check-control"><input data-field="${p}tabs" type="checkbox" ${o.tabs ? 'checked' : ''}><span>Hold part with four tabs</span></label>` +
       (o.tabs ? `<div class="fields grid2">${num('Tab width', p + 'tabWidth', o.tabWidth)}${num('Tab height', p + 'tabHeight', o.tabHeight)}</div>` : '') : ''}
     ${vectorAssignment}` }

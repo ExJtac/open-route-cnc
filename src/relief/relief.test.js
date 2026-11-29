@@ -122,7 +122,7 @@ test('legacy version 1 projects load without a relief and retain 2D operations',
   delete fixture.relief;
   delete fixture.machine.mach3Dwell;
   const result = validateProject(fixture);
-  assert.equal(result.version, 3);
+  assert.equal(result.version, 4);
   assert.equal(result.relief, null);
   assert.equal(result.machine.mach3Dwell, 's');
 });

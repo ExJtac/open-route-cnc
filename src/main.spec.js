@@ -322,3 +322,24 @@ test('native CRV contours become editable vectors and produce a fresh reviewed p
   expect(file.suggestedFilename()).toBe('imported-01-profile.nc');
   expect(await readFile(await file.path(), 'utf8')).toMatch(/G1 Z-2\.0000 F150\.00/);
 });
+
+test('a profile ramp is saved and posts a sloped Z entry', async ({ page }) => {
+  await page.goto('/');
+  await step(page, 'Toolpaths').click();
+  await page.getByRole('button', { name: /Release tray with tabs Ready/ }).click();
+  const ramp = page.getByLabel('Ramp length (0 for plunge)', { exact: true });
+  await ramp.fill('10');
+  await ramp.press('Tab');
+  await expect(ramp).toHaveValue('10');
+  await page.reload();
+  await step(page, 'Toolpaths').click();
+  await page.getByRole('button', { name: /Release tray with tabs Ready/ }).click();
+  await expect(ramp).toHaveValue('10');
+  await step(page, 'Preview').click();
+  await expect(page.locator('#preview-error')).toBeHidden();
+  await step(page, 'Export').click();
+  await page.getByRole('button', { name: 'Review G-code' }).click();
+  await page.getByLabel('Toolpath file').selectOption('3');
+  const code = await page.getByLabel('Generated G-code').textContent();
+  expect(code).toMatch(/G1 Z0\.0000 F150\.0000\nG1 X[^\n]+ Z-[\d.]+ F[\d.]+/);
+});
