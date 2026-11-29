@@ -96,6 +96,18 @@ function pointSegmentDistance(p, a, b) {
   return Math.hypot(p.x - a.x - ratio * dx, p.y - a.y - ratio * dy);
 }
 
+export function flattenCubic(a, b, c, d, push, depth = 0) {
+  if (pointSegmentDistance(b, a, d) <= CURVE_TOLERANCE && pointSegmentDistance(c, a, d) <= CURVE_TOLERANCE) {
+    push(d);
+    return;
+  }
+  if (depth >= 20) throw new Error('A cubic curve is too complex to flatten at the supported tolerance.');
+  const ab = mix(a, b, 0.5), bc = mix(b, c, 0.5), cd = mix(c, d, 0.5);
+  const abc = mix(ab, bc, 0.5), bcd = mix(bc, cd, 0.5), split = mix(abc, bcd, 0.5);
+  flattenCubic(a, ab, abc, split, push, depth + 1);
+  flattenCubic(split, bcd, cd, d, push, depth + 1);
+}
+
 export function segmentDistance(a, b, c, d) {
   if (intersects(a, b, c, d)) return 0;
   return Math.min(pointSegmentDistance(a, c, d), pointSegmentDistance(b, c, d),

@@ -1,6 +1,6 @@
 import SvgPath from 'svgpath';
 import DxfParser from 'dxf-parser';
-import { arc, bulgeArc, CURVE_TOLERANCE, dist, MAX_VERTICES, pt, round } from './geometry.js';
+import { arc, bulgeArc, dist, flattenCubic, MAX_VERTICES, pt, round } from './geometry.js';
 import { MAX_PROJECT_POINTS, MAX_SHAPES, shape } from './project.js';
 
 export const MAX_FILE_BYTES = 2 * 1024 * 1024;
@@ -66,23 +66,6 @@ function pathSource(node) {
     }
     default: throw new Error(`SVG “${node.localName}” is unsupported. Convert text, symbols, or objects to paths and retry.`);
   }
-}
-
-function flatEnough(a, b, c) {
-  const dx = c.x - a.x, dy = c.y - a.y;
-  const lengthSquared = dx ** 2 + dy ** 2;
-  const u = lengthSquared ? Math.min(1, Math.max(0, ((b.x - a.x) * dx + (b.y - a.y) * dy) / lengthSquared)) : 0;
-  return Math.hypot(b.x - (a.x + dx * u), b.y - (a.y + dy * u)) <= CURVE_TOLERANCE;
-}
-
-function flattenBezier(a, b, c, d, push, depth = 0) {
-  if (flatEnough(a, b, d) && flatEnough(a, c, d)) { push(d); return; }
-  if (depth >= 20) throw new Error('An SVG curve is too complex to flatten at the supported tolerance.');
-  const mid = (p, q) => pt((p.x + q.x) / 2, (p.y + q.y) / 2);
-  const ab = mid(a, b), bc = mid(b, c), cd = mid(c, d);
-  const abc = mid(ab, bc), bcd = mid(bc, cd), split = mid(abc, bcd);
-  flattenBezier(a, ab, abc, split, push, depth + 1);
-  flattenBezier(split, bcd, cd, d, push, depth + 1);
 }
 
 function vectorCollector() {
@@ -176,11 +159,11 @@ export function importSvg(source) {
         push(previous);
       } else if (command === 'C') {
         const end = pt(n[4], n[5]);
-        flattenBezier(previous, pt(n[0], n[1]), pt(n[2], n[3]), end, push);
+        flattenCubic(previous, pt(n[0], n[1]), pt(n[2], n[3]), end, push);
         previous = end;
       } else if (command === 'Q') {
         const end = pt(n[2], n[3]), q = pt(n[0], n[1]);
-        flattenBezier(previous, pt((previous.x + 2 * q.x) / 3, (previous.y + 2 * q.y) / 3),
+        flattenCubic(previous, pt((previous.x + 2 * q.x) / 3, (previous.y + 2 * q.y) / 3),
           pt((end.x + 2 * q.x) / 3, (end.y + 2 * q.y) / 3), end, push);
         previous = end;
       } else throw new Error(`Unsupported SVG path command ${command}.`);

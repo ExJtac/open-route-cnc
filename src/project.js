@@ -193,6 +193,7 @@ export function validateProject(value) {
     if (pointsCount > MAX_PROJECT_POINTS) fail('total vector points');
     const result = shape(string(v.name, 'vector name'), points, closed, string(v.id, 'vector ID'));
     if (result.points.length < (closed ? 3 : 2)) fail('distinct vector points');
+    if (v.sourceGroup !== undefined) result.sourceGroup = string(v.sourceGroup, 'source group ID');
     return result;
   });
   const shapeIds = unique(shapes.map(item => item.id), 'duplicate vector IDs');

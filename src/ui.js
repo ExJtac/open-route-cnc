@@ -148,11 +148,13 @@ function vectorsPanel({ project, selected }) {
   const chosen = project.shapes.filter(s => selected.includes(s.id));
   const focus = chosen.length === 1 ? chosen[0] : null;
   const b = focus ? bounds(focus.points) : null;
+  const hasSourceGroup = focus?.sourceGroup && project.shapes.some(item => item !== focus && item.sourceGroup === focus.sourceGroup);
   return section('Drawing vectors', `<p>${chosen.length ? `${chosen.length} selected` : 'Select vectors on the canvas or in this list.'}</p>
     <div class="item-list">${project.shapes.map(item => `<button class="vector-row ${selected.includes(item.id) ? 'item-current' : ''}" data-action="shape:${h(item.id)}" aria-pressed="${selected.includes(item.id)}">
       ${icon(item.closed ? 'shapes' : 'minus')}<span>${h(item.name)}</span><small>${item.closed ? 'Closed' : 'Open'}</small></button>`).join('') || '<div class="empty-small">No vectors yet.</div>'}</div>`,
     button('select-all', 'Select all', '', 'text-button', project.shapes.length ? '' : 'disabled')) +
-    (focus ? section('Vector properties', `${input('Name', 'shape.name', focus.name)}
+    (focus ? section('Vector properties', `${hasSourceGroup ? button(`select-source-group:${h(focus.sourceGroup)}`, 'Select source group', 'layers', 'outline wide') : ''}
+      ${input('Name', 'shape.name', focus.name)}
       <div class="fields grid2">${num('Left X', 'shape.left', b.left)}${num('Bottom Y', 'shape.bottom', b.bottom)}</div>
       <div class="fields grid2">${num('Width', 'shape.width', b.width, 'mm', b.width === 0)}${num('Height', 'shape.height', b.height, 'mm', b.height === 0)}</div>`) : '') +
     section('Nesting', button('nesting', 'Nest parts', 'layers', 'outline wide', !project.rotary && chosen.some(item => item.closed) ? '' : 'disabled')) +

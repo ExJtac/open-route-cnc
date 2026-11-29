@@ -66,6 +66,7 @@ export function nestProject(project, selection, options) {
       else {
         next.id = id();
         next.name = `${vector.name.slice(0, 92)} · ${copy + 1}`;
+        delete next.sourceGroup;
         if (!duplicates.has(vector.id)) duplicates.set(vector.id, []);
         duplicates.get(vector.id).push(next);
       }

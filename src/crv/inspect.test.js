@@ -33,7 +33,7 @@ test('native CRV recovers connected editable lines and arcs at stock scale', () 
   assert.equal(inches.editable.skipped, 2);
 });
 
-test('native CRV leaves ambiguous sheets, nested contours and wrong owners outside the drawing', () => {
+test('native CRV leaves ambiguous sheets, malformed groups and wrong owners outside the drawing', () => {
   for (const option of ['unknownFirst', 'wrongOwner']) {
     const facts = inspectCrv(arrayBuffer(fixtureCrv({ contours: { [option]: true } })));
     assert.deepEqual(facts.editable, { shapes: [], skipped: 3 });
@@ -45,6 +45,29 @@ test('native CRV leaves ambiguous sheets, nested contours and wrong owners outsi
   const gap = inspectCrv(arrayBuffer(fixtureCrv({ contours: { gap: true } })));
   assert.deepEqual(gap.editable.shapes.map(shape => shape.name), ['Parts · 2']);
   assert.equal(gap.editable.skipped, 2);
+});
+
+test('native CRV recovers nested cubic outlines, follows inline tabs, and reads mirrored circles in sheet space', () => {
+  const { shapes, skipped } = inspectCrv(arrayBuffer(fixtureCrv({ contours: { grouped: true } }))).editable;
+  assert.equal(skipped, 0);
+  assert.deepEqual(shapes.map(shape => shape.name), ['Parts · 1', 'Parts · 2.1.1', 'Parts · 2.1.2', 'Parts · 3']);
+  assert.ok(shapes.every(shape => shape.closed));
+  assert.ok(shapes[1].sourceGroup);
+  assert.equal(shapes[1].sourceGroup, shapes[2].sourceGroup);
+  assert.equal(shapes[0].sourceGroup, undefined);
+  assert.equal(shapes[3].sourceGroup, undefined);
+  assert.ok(Math.abs(bounds(shapes[1].points).top - 65) < 0.03);
+  const circle = bounds(shapes[3].points);
+  assert.ok(Math.abs(circle.left - 46) < 0.03 && Math.abs(circle.right - 54) < 0.03);
+});
+
+test('native CRV skips a foreign group and keeps on parsing after an invalid cubic with a known boundary', () => {
+  const foreign = inspectCrv(arrayBuffer(fixtureCrv({ contours: { grouped: true, badSheet: true } }))).editable;
+  assert.deepEqual(foreign.shapes.map(shape => shape.name), ['Parts · 1']);
+  assert.equal(foreign.skipped, 2);
+  const badCurve = inspectCrv(arrayBuffer(fixtureCrv({ contours: { grouped: true, badControl: true } }))).editable;
+  assert.deepEqual(badCurve.shapes.map(shape => shape.name), ['Parts · 1', 'Parts · 2.1.2', 'Parts · 3']);
+  assert.equal(badCurve.skipped, 1);
 });
 
 test('native inch stock converts to millimeters and unsupported material stays unverified', () => {

@@ -343,3 +343,28 @@ test('a profile ramp is saved and posts a sloped Z entry', async ({ page }) => {
   const code = await page.getByLabel('Generated G-code').textContent();
   expect(code).toMatch(/G1 Z0\.0000 F150\.0000\nG1 X[^\n]+ Z-[\d.]+ F[\d.]+/);
 });
+
+test('a native CRV group stays selectable after reopening and supplies all its curves to V-carve', async ({ page }) => {
+  const { fixtureCrv } = await import('./crv/fixture.js');
+  await page.goto('/');
+  await page.locator('#file-picker').setInputFiles({ name: 'Grouped.crv', mimeType: 'application/octet-stream',
+    buffer: fixtureCrv({ contours: { grouped: true } }) });
+  const modal = page.getByRole('dialog', { name: 'Vectric project inspection' });
+  await expect(modal.getByText('4 editable contours available.', { exact: false })).toBeVisible();
+  await modal.getByRole('button', { name: 'Import editable contours' }).click();
+  await page.reload();
+  await page.getByRole('button', { name: 'Vectors', exact: true }).click();
+  await page.getByRole('button', { name: 'Parts · 2.1.1 Closed', exact: true }).click();
+  await page.getByRole('button', { name: 'Select source group' }).click();
+  await expect(page.getByText('2 selected', { exact: true })).toBeVisible();
+  await step(page, 'Toolpaths').click();
+  await page.getByRole('button', { name: 'Add toolpath' }).click();
+  await page.getByRole('button', { name: /V-carve Vary depth/ }).click();
+  await expect(page.getByText('2 assigned vectors', { exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'V-carve Ready' })).toBeVisible();
+  await step(page, 'Preview').click();
+  await expect(page.locator('#preview-error')).toBeHidden();
+  await step(page, 'Export').click();
+  await page.getByRole('button', { name: 'Review G-code' }).click();
+  await expect(page.getByLabel('Generated G-code')).toContainText('G1');
+});

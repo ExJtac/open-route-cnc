@@ -242,7 +242,8 @@ function action(command, event) {
       job.name = filename.replace(/\.crv$/i, '').replace(/[\x00-\x1f]/g, ' ').trim().slice(0, 100) || 'Vectric import';
       const { width, height, thickness } = material;
       job.stock = { ...job.stock, width, height, thickness };
-      job.shapes = contours.map(vector => shape(vector.name, vector.points, vector.closed));
+      job.shapes = contours.map(vector => ({ ...shape(vector.name, vector.points, vector.closed),
+        ...(vector.sourceGroup ? { sourceGroup: vector.sourceGroup } : {}) }));
       changeProject(job);
       message(contours.length ? `Imported ${contours.length} editable contours. Add toolpaths to prepare this job for cutting.` :
         'Started a blank job with the Vectric stock dimensions.');
@@ -308,6 +309,10 @@ function action(command, event) {
     case 'zoom-in': changeCamera(1.22); return;
     case 'zoom-out': changeCamera(1 / 1.22); return;
     case 'shape': selectVector(argument, event?.shiftKey); render(); return;
+    case 'select-source-group':
+      state.selected = project.shapes.filter(item => item.sourceGroup === argument).map(item => item.id);
+      render();
+      return;
     case 'select-all': state.selected = project.shapes.map(item => item.id); render(); return;
     case 'undo':
       if (state.past.length) {

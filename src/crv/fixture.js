@@ -17,7 +17,7 @@ const declaration = name => Buffer.concat([bytes(255, 255, 1, 0, name.length, 0)
 const versionRecord = Buffer.concat([words(16), Buffer.from('Vectric__Version'), words(1, 36),
   Buffer.from('afac5bad-c414-444a-8ae0-ab00c953fc25')]);
 
-function fixtureVectors(material, { multiSheet, unknownFirst, wrongOwner, gap, outsideStock }) {
+function fixtureVectors(material, { multiSheet, unknownFirst, wrongOwner, gap, outsideStock, grouped, badSheet, badControl }) {
   const generatedId = Buffer.from('437266850213854ab3acc7bf39b332ec', 'hex');
   const layerId = Buffer.alloc(16, 17);
   const layer = (tag, name, id, objects) => [tag, words(4), id, wideString(name), Buffer.alloc(10), words(objects.length), ...objects];
@@ -25,21 +25,43 @@ function fixtureVectors(material, { multiSheet, unknownFirst, wrongOwner, gap, o
   const open = [[0, [45, 20], [outsideStock ? 260 : 55, 20]]];
   const outline = [[Math.SQRT2 - 1, [10, 10], [30, 10]], [0, [30, 10], [30, 35]],
     [0, [30, gap ? 36 : 35], [10, 35]], [0, [10, 35], [10, 10]]];
-  const contour = (tag, idByte, spans, owner, hasTab = false) => {
+  const identity = doubles([1, 0, 0, 0, 1, 0, 0, 0, 1]);
+  const tab = (tag, span) => Buffer.concat([tag, words(1, span), doubles([0.5]), words(1)]);
+  const contour = (tag, idByte, spans, owner, { hasTab, circle, tabs = [] } = {}) => {
     const id = Buffer.alloc(16, idByte);
-    const records = spans.map(([bulge, [x1, y1], [x2, y2]]) => Buffer.concat([
-      bytes(Number(Boolean(bulge))), words(2, Number(!bulge)), doubles([x1 * scale, y1 * scale, 0, x2 * scale, y2 * scale, 0]), words(1),
-      bulge ? doubles([bulge]) : Buffer.alloc(0),
-    ]));
-    return Buffer.concat([tag, words(10), id, owner, Buffer.alloc(120), doubles([1, 0, 0, 0, 1, 0, 0, 0, 1]),
-      versionRecord, words(2), bytes(7, 128), words(7, 0xffffffff), doubles([0.00004]), Buffer.alloc(10),
-      words(spans.length), ...records, id, words(0xffffffff), bytes(Number(hasTab), 0),
-      Buffer.alloc(hasTab ? 16 : 0, 7), words(0)]);
+    const records = spans.map(([curve, [x1, y1], [x2, y2]]) => {
+      const type = Array.isArray(curve) ? 2 : Number(Boolean(curve));
+      const extra = type === 2 ? curve.map(value => value * scale) : type === 1 ? [curve] : [];
+      return Buffer.concat([bytes(type), words(2, [1, 0, 6][type]),
+        doubles([x1 * scale, y1 * scale, 0, x2 * scale, y2 * scale, 0]), words(1), doubles(extra)]);
+    });
+    const matrix = circle ? doubles([-1, 0, 100 * scale, 0, 1, 0, 0, 0, 1]) : identity;
+    return Buffer.concat([tag, words(10), id, owner, Buffer.alloc(120), matrix,
+      versionRecord, words(2), bytes(7, 128), words(7, circle ? 0 : 0xffffffff), doubles([0.00004]), Buffer.alloc(10),
+      words(spans.length), ...records, id, words(0xffffffff), bytes(Number(Boolean(hasTab)), 0),
+      Buffer.alloc(hasTab ? 16 : 0, 7), words(tabs.length), ...tabs]);
   };
   const literal = declaration('vcCadContour');
-  const group = Buffer.concat([declaration('vcCadObjectGroup'), contour(literal, 18, open, layerId)]);
-  const objects = [contour(literal, 21, outline, wrongOwner ? generatedId : layerId, true),
-    contour(bytes(33, 128), 22, open, layerId), group];
+  const groupLiteral = declaration('vcCadObjectGroup');
+  const contourRef = bytes(33, 128);
+  const group = (tag, id, children, sheet = versionRecord) => Buffer.concat([tag, words(10), Buffer.alloc(16, id), layerId,
+    Buffer.alloc(46), versionRecord, Buffer.alloc(36), doubles([1.2, 0, 4, 0, 1.200000000000002, 5, 0, 0, 1]),
+    sheet, words(1, children.length), ...children]);
+  const malformedGroup = Buffer.concat([groupLiteral, contour(literal, 18, open, layerId)]);
+  const slots = grouped ? [tab(declaration('vcToolpathTab'), 0), tab(bytes(40, 128), 1)] : [];
+  const objects = [contour(literal, 21, outline, wrongOwner ? generatedId : layerId, { hasTab: true, tabs: slots })];
+  if (grouped) {
+    const curved = [[[badControl ? NaN : 10, 70, 30, 70], [10, 50], [30, 50]], [0, [30, 50], [10, 50]]];
+    const counter = [[0, [18, 53], [22, 53]], [0, [22, 53], [22, 57]], [0, [22, 57], [18, 57]], [0, [18, 57], [18, 53]]];
+    const quarter = Math.SQRT2 - 1;
+    const roundHole = [[quarter, [54, 55], [50, 59]], [quarter, [50, 59], [46, 55]],
+      [quarter, [46, 55], [50, 51]], [quarter, [50, 51], [54, 55]]];
+    const foreignSheet = Buffer.from(versionRecord);
+    foreignSheet[28] = 98;
+    const subgroup = group(bytes(35, 128), 19, [contour(contourRef, 22, curved, layerId), contour(contourRef, 23, counter, layerId)]);
+    objects.push(group(groupLiteral, 18, [subgroup], badSheet ? foreignSheet : versionRecord),
+      contour(contourRef, 24, roundHole, layerId, { circle: true }));
+  } else objects.push(contour(contourRef, 22, open, layerId), malformedGroup);
   if (unknownFirst) objects.unshift(objects.pop());
   return Buffer.concat([words(2, 5, 2),
     ...layer(declaration('vcCadLayer'), 'Toolpath Previews', generatedId, [contour(literal, 20, open, generatedId)]),
