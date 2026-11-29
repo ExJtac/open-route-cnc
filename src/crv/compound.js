@@ -4,9 +4,10 @@ const FREE = 0xffffffff;
 const END = 0xfffffffe;
 const MAX_DIR_ENTRIES = 4096;
 export const MAX_CFB_BYTES = 16 * 1024 * 1024;
+export class CompoundFormatError extends Error {}
 
 function requireFormat(condition, message) {
-  if (!condition) throw new Error(message);
+  if (!condition) throw new CompoundFormatError(message);
 }
 
 const viewOf = bytes => new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);

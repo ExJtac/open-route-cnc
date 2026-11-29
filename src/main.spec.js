@@ -472,3 +472,33 @@ test('a native CRV group stays selectable after reopening and supplies all its c
   await page.getByRole('button', { name: 'Review G-code' }).click();
   await expect(page.getByLabel('Generated G-code')).toContainText('G1');
 });
+
+test('CRV inspection reads live text and saved profiles and imports an opt-in disabled draft', async ({ page }) => {
+  const { fixtureCrv } = await import('./crv/fixture.js');
+  await page.goto('/');
+  await page.locator('#file-picker').setInputFiles({ name: 'Drafts.crv', mimeType: 'application/octet-stream',
+    buffer: fixtureCrv({ contours: { liveText: true }, savedToolpaths: {} }) });
+  const modal = page.getByRole('dialog', { name: 'Vectric project inspection' });
+  await modal.getByText('Live text (1)', { exact: true }).click();
+  await expect(modal.getByText(/HELLO SHOP/)).toBeVisible();
+  await expect(modal.getByText(/Fixture Serif/)).toBeVisible();
+  await modal.getByText('Saved toolpaths (1)', { exact: true }).click();
+  await expect(modal.getByText(/Profile Outside · 3 mm cut depth/)).toBeVisible();
+  const drafts = modal.getByLabel('Include disabled profile drafts (1)');
+  await expect(drafts).not.toBeChecked();
+  await drafts.check();
+  await modal.getByRole('button', { name: 'Import editable contours' }).click();
+  await expect(stage(page).locator('[data-vector]')).toHaveCount(2);
+  await step(page, 'Export').click();
+  await expect(page.getByRole('button', { name: 'Review G-code' })).toBeDisabled();
+  await step(page, 'Toolpaths').click();
+  await page.getByRole('button', { name: 'Fixture cutout Off' }).click();
+  await expect(page.getByText('1 assigned vector', { exact: true })).toBeVisible();
+  await expect(page.getByLabel('Tab width', { exact: true })).toHaveValue('4');
+  await expect(page.getByLabel('Cut depth', { exact: true })).toHaveValue('3');
+  await page.getByLabel('Include in export').check();
+  await expect(page.getByRole('button', { name: 'Fixture cutout Ready' })).toBeVisible();
+  await step(page, 'Export').click();
+  await page.getByRole('button', { name: 'Review G-code' }).click();
+  await expect(page.getByLabel('Generated G-code')).toContainText('Z-3.0000');
+});

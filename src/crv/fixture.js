@@ -17,7 +17,42 @@ const declaration = name => Buffer.concat([bytes(255, 255, 1, 0, name.length, 0)
 const versionRecord = Buffer.concat([words(16), Buffer.from('Vectric__Version'), words(1, 36),
   Buffer.from('afac5bad-c414-444a-8ae0-ab00c953fc25')]);
 
-function fixtureVectors(material, { multiSheet, unknownFirst, wrongOwner, gap, outsideStock, grouped, badSheet, badControl }) {
+function parameter(tag, name, type, value) {
+  const encoded = type === 3 ? wideString(value) : type === 0 ? doubles([value]) : type === 1 ? words(value) : bytes(value);
+  return Buffer.concat([bytes(tag, 128), words(2), wideString(name), words(type), encoded]);
+}
+
+function textFixture(owner, broken) {
+  const params = [['_txtAL_Version', 1, 1], ['_txtAL_Text', 3, 'HELLO SHOP'], ['_txtAL_font_name', 3, 'Fixture Serif'], ['_txtblkIsOnCurve', 2, 0]];
+  const baseCurve = Buffer.concat([words(1), bytes(7, 128), words(7, 0xffffffff), doubles([0.001]), Buffer.alloc(10), words(1),
+    bytes(0), words(2, 1), doubles([40, 40, 0, 60, 40, 0]), words(1)]);
+  return Buffer.concat([declaration('txtBlock'), words(10), Buffer.alloc(16, 29), owner, Buffer.alloc(24), bytes(57, 128), words(1, params.length),
+    ...params.map(args => parameter(59, ...args)), Buffer.alloc(20), versionRecord, Buffer.alloc(108), versionRecord,
+    words(6, 1), declaration('txtLine'), words(2), Buffer.alloc(36), declaration('txtBaseCurve'), baseCurve, Buffer.alloc(272 - baseCurve.length),
+    declaration('txtArcText'), words(broken ? 0 : 1), Buffer.alloc(63)]);
+}
+
+function toolpathFixture(material, { missingVector, advanced } = {}) {
+  const node = (tag, name, digest, suffix) => {
+    const version = Buffer.from(versionRecord);
+    version[63] = digest.charCodeAt(0);
+    return [tag, words(3), wideString(name), version, suffix];
+  };
+  const children = count => Buffer.concat([bytes(1, 0, 0), words(count)]);
+  const ref = bytes(1, 128);
+  const scale = material[4] ? 1 : 1 / 25.4;
+  const values = [['ToolpathType', 3, 'Profile Outside'], ['_ppdInMM', 2, material[4]], ['_ppdStartDepth', 0, 0],
+    ['_ppdCutDepth', 0, 3 * scale], ['_ppdAllowance', 0, advanced ? 0.2 : 0], ['_ppdProfileMode', 1, 0],
+    ['_ppdDoFluting', 2, 0], ['_ppdProjectToolpath', 2, 0], ['_ppd3dTabs', 2, 0],
+    ['_ppdUseTabs', 2, 1], ['_ppdTabLength', 0, 4 * scale], ['_ppdTabThickness', 0, 1 * scale]];
+  const cutout = Buffer.concat([bytes(1), declaration('mcProfileToolpath'), words(10), Buffer.alloc(16, 45), wideString('Fixture cutout'),
+    Buffer.alloc(90), bytes(1), declaration('veEntityGroup'), words(2), bytes(0), words(1), Buffer.alloc(16, missingVector ? 90 : 21),
+    ...values.map(args => parameter(9, ...args))]);
+  return Buffer.concat([words(6, 1), ...node(declaration('mcToolpathNode'), 'Root', '1', children(2)),
+    ...node(ref, 'Top', '2', children(1)), ...node(ref, 'Fixture cutout', '3', cutout), ...node(ref, 'Bottom', '4', children(0))]);
+}
+
+function fixtureVectors(material, { multiSheet, unknownFirst, wrongOwner, gap, outsideStock, grouped, badSheet, badControl, liveText, brokenText }) {
   const generatedId = Buffer.from('437266850213854ab3acc7bf39b332ec', 'hex');
   const layerId = Buffer.alloc(16, 17);
   const layer = (tag, name, id, objects) => [tag, words(4), id, wideString(name), Buffer.alloc(10), words(objects.length), ...objects];
@@ -50,6 +85,7 @@ function fixtureVectors(material, { multiSheet, unknownFirst, wrongOwner, gap, o
   const malformedGroup = Buffer.concat([groupLiteral, contour(literal, 18, open, layerId)]);
   const slots = grouped ? [tab(declaration('vcToolpathTab'), 0), tab(bytes(40, 128), 1)] : [];
   const objects = [contour(literal, 21, outline, wrongOwner ? generatedId : layerId, { hasTab: true, tabs: slots })];
+  if (liveText) objects.push(textFixture(layerId, brokenText));
   if (grouped) {
     const curved = [[[badControl ? NaN : 10, 70, 30, 70], [10, 50], [30, 50]], [0, [30, 50], [10, 50]]];
     const counter = [[0, [18, 53], [22, 53]], [0, [22, 53], [22, 57]], [0, [22, 57], [18, 57]], [0, [18, 57], [18, 53]]];
@@ -69,7 +105,7 @@ function fixtureVectors(material, { multiSheet, unknownFirst, wrongOwner, gap, o
     words(3), versionRecord, wideString('Sheet 1'), material, versionRecord]);
 }
 
-export function fixtureCrv({ product = 'VCarve Pro', version = '12.000', inches = false, withPreview = true, contours } = {}) {
+export function fixtureCrv({ product = 'VCarve Pro', version = '12.000', inches = false, withPreview = true, contours, savedToolpaths } = {}) {
   const file = CFB.utils.cfb_new();
   const material = Buffer.alloc(434);
   material.writeUInt32LE(8, 0);
@@ -82,7 +118,7 @@ export function fixtureCrv({ product = 'VCarve Pro', version = '12.000', inches 
   CFB.utils.cfb_add(file, 'VersionData/Version', Buffer.concat([Buffer.from([1, 0, 0, 0]), wideString(product), wideString(version)]));
   CFB.utils.cfb_add(file, 'VectorData/MaterialSize', material);
   CFB.utils.cfb_add(file, 'VectorData/2dDataV2', contours ? fixtureVectors(material, contours) : Buffer.alloc(4097, 14));
-  CFB.utils.cfb_add(file, 'Toolpaths/ToolpathData', Buffer.from([1, 3, 5]));
+  CFB.utils.cfb_add(file, 'Toolpaths/ToolpathData', savedToolpaths ? toolpathFixture(material, savedToolpaths) : Buffer.from([1, 3, 5]));
   if (withPreview) CFB.utils.cfb_add(file, 'PreviewData/Preview2D_GIF', gif);
   return Buffer.from(CFB.write(file, { type: 'buffer' }));
 }

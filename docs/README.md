@@ -56,9 +56,11 @@ Use **Raster (complex)** to apply a maximum depth to wide regions and preserve h
 
 Choose a **.crv** file up to 16 MB from **Open**. OpenRoute reads it locally and shows the application version, embedded drawing preview, and stock dimensions for verified V12.0 material records. Choose **Import editable contours** to recover lines, circular arcs, and cubic Béziers from supported single-sheet designs. This includes curves nested in verified groups. Choose a vector in **Design → Vectors**, then **Select source group** to select all recovered members for a toolpath. **Start job with this stock** opens a blank job with those dimensions.
 
-Compare the editable drawing with the source preview before assigning toolpaths. Use SVG or DXF to transfer geometry outside the verified layouts, including live text and multi-sheet drawings. Recreate any saved toolpaths and tabs in OpenRoute.
+Compare the editable drawing with the embedded preview before assigning toolpaths. The inspector shows recovered live text and font names alongside saved toolpath names and supported settings. Use SVG or DXF to transfer live text as geometry and for multi-sheet drawings.
 
-Editable import recovered 27 contours from Vectric's public [simple sign](https://www.vectric.com/vectric-community/free-projects/free-trial-projects/create-a-simple-sign/) and 14 from its [V-carved sign](https://www.vectric.com/vectric-community/free-projects/free-trial-projects/create-a-v-carved-sign/). The metric [profile toolpath sample](https://www.vectric.com/vectric-community/free-projects/free-trial-projects/import-vectors-and-create-profile-toolpaths/) opens in inspection mode because it has multiple sheets.
+Select **Include disabled profile drafts** to recover supported saved profiles with their source vector assignments, cut side, depths, and tab sizes. Choose the intended cutter and review tab placement before enabling a draft. OpenRoute recalculates the motion and generates its own tab locations. Saved V-carve and pocket recipes appear in the inspector for reference.
+
+Editable import recovered 27 contours from Vectric's public [simple sign](https://www.vectric.com/vectric-community/free-projects/free-trial-projects/create-a-simple-sign/) and 22 from its [V-carved sign](https://www.vectric.com/vectric-community/free-projects/free-trial-projects/create-a-v-carved-sign/). Both projects yielded one disabled cutout profile draft. The metric [profile toolpath sample](https://www.vectric.com/vectric-community/free-projects/free-trial-projects/import-vectors-and-create-profile-toolpaths/) opens in inspection mode because it has multiple sheets.
 
 ## Nest parts on a sheet
 

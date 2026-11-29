@@ -70,6 +70,36 @@ test('native CRV skips a foreign group and keeps on parsing after an invalid cub
   assert.equal(badCurve.skipped, 1);
 });
 
+test('native CRV reads live text and resumes authored geometry only after a verified text footer', () => {
+  const read = brokenText => inspectCrv(arrayBuffer(fixtureCrv({ contours: { liveText: true, brokenText } }))).editable;
+  const text = [{ layer: 'Parts', text: 'HELLO SHOP', font: 'Fixture Serif' }];
+  const complete = read(false);
+  assert.deepEqual(complete.liveText, text);
+  assert.deepEqual(complete.shapes.map(shape => shape.name), ['Parts · 1', 'Parts · 3']);
+  assert.equal(complete.skipped, 2);
+  const broken = read(true);
+  assert.deepEqual(broken.liveText, text);
+  assert.deepEqual(broken.shapes.map(shape => shape.name), ['Parts · 1']);
+  assert.equal(broken.skipped, 3);
+});
+
+test('saved profiles are drafted only with verified source vectors and supported machining settings', () => {
+  const read = savedToolpaths => inspectCrv(arrayBuffer(fixtureCrv({ contours: {}, savedToolpaths })));
+  const complete = read({});
+  const [profile] = complete.profileDrafts;
+  assert.equal(profile.name, 'Fixture cutout');
+  assert.equal(profile.kind, 'Profile Outside');
+  assert.equal(profile.cutDepth, 3);
+  assert.deepEqual(profile.profile, { selection: [complete.editable.shapes[0].originalId], side: 'outside', tabs: true, tabWidth: 4, tabHeight: 1 });
+  for (const options of [{ missingVector: true }, { advanced: true }]) {
+    const partial = read(options);
+    assert.deepEqual(partial.profileDrafts, []);
+    assert.equal(partial.savedToolpaths[0].cutDepth, 3);
+  }
+  const inches = inspectCrv(arrayBuffer(fixtureCrv({ inches: true, contours: {}, savedToolpaths: {} })));
+  assert.ok(Math.abs(inches.profileDrafts[0].cutDepth - 3) < 1e-10);
+});
+
 test('native inch stock converts to millimeters and unsupported material stays unverified', () => {
   const native = inspectCrv(arrayBuffer(fixtureCrv({ inches: true, withPreview: false })));
   assert.equal(native.preview, null);

@@ -236,7 +236,7 @@ function action(command, event) {
       return;
     case 'crv-stock':
     case 'crv-contours': {
-      const { material, editable, filename } = state.modal.data;
+      const { material, editable, filename, profileDrafts, includeProfiles } = state.modal.data;
       const contours = name === 'crv-contours' ? editable?.shapes : [];
       if (!material || !contours) return;
       const job = newProject();
@@ -245,8 +245,17 @@ function action(command, event) {
       job.stock = { ...job.stock, width, height, thickness };
       job.shapes = contours.map(vector => ({ ...shape(vector.name, vector.points, vector.closed),
         ...(vector.sourceGroup ? { sourceGroup: vector.sourceGroup } : {}) }));
+      if (name === 'crv-contours' && includeProfiles) {
+        const ids = new Map(contours.map((vector, index) => [vector.originalId, job.shapes[index].id]));
+        job.operations = profileDrafts.map(source => {
+          const { selection, ...profile } = source.profile;
+          return { ...makeOperation('profile', selection.map(id => ids.get(id)), job), ...profile,
+            name: source.name.slice(0, 100), startDepth: source.startDepth, depth: source.cutDepth, enabled: false };
+        });
+      }
       changeProject(job);
-      message(contours.length ? `Imported ${contours.length} editable contours. Add toolpaths to prepare this job for cutting.` :
+      message(job.operations.length ? `Imported ${contours.length} contours with ${job.operations.length} disabled profile drafts.` :
+        contours.length ? `Imported ${contours.length} editable contours. Add toolpaths to prepare this job for cutting.` :
         'Started a blank job with the Vectric stock dimensions.');
       return;
     }
@@ -418,6 +427,10 @@ document.addEventListener('change', event => {
   const field = element.dataset.field;
   if (!field) return;
   try {
+    if (dialog.contains(element) && field === 'crv.drafts') {
+      state.modal.data.includeProfiles = element.checked;
+      return;
+    }
     if (dialog.contains(element) && field.startsWith('nesting.')) {
       state.modal.data.layout = null;
       dialog.querySelector('#nest-preview').hidden = true;

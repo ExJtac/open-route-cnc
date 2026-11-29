@@ -1,41 +1,18 @@
 import { bounds, bulgeArc, cleanPoints, dist, flattenCubic, MAX_VERTICES, pt, SCALE } from '../geometry.js';
 import { MAX_PROJECT_POINTS, MAX_SHAPES } from '../project.js';
+import { archiveId, declaration, matches, versionRecord, wideString } from './archive.js';
+import { readLiveText, textClass } from './live-text.js';
 
-const encoder = new TextEncoder();
-const unicode = new TextDecoder('utf-16le', { fatal: true });
-const ascii = new TextDecoder();
-const declaration = name => Uint8Array.of(255, 255, 1, 0, name.length, 0, ...encoder.encode(name));
 const layerClass = declaration('vcCadLayer');
 const contourClass = declaration('vcCadContour');
 const groupClass = declaration('vcCadObjectGroup');
 const sheetClass = declaration('vcCadSheet');
 const tabClass = declaration('vcToolpathTab');
-const versionName = encoder.encode('Vectric__Version');
 const previewLayer = Uint8Array.of(0x43, 0x72, 0x66, 0x85, 0x02, 0x13, 0x85, 0x4a, 0xb3, 0xac, 0xc7, 0xbf, 0x39, 0xb3, 0x32, 0xec);
 const tolerance = 1 / SCALE;
 const spanSizes = [61, 69, 93];
 const spanSchemas = [1, 0, 6];
 const maxGroupDepth = 32;
-
-const matches = (bytes, offset, expected) => expected.every((value, index) => bytes[offset + index] === value);
-
-function wideString(bytes, offset, limit) {
-  const count = bytes[offset + 3];
-  const end = offset + 4 + 2 * count;
-  if (!matches(bytes, offset, [255, 254, 255]) || !count || count === 255 || end > limit) return null;
-  try {
-    return { value: unicode.decode(bytes.subarray(offset + 4, end)), end };
-  } catch (error) {
-    if (!(error instanceof TypeError)) throw error;
-    return null;
-  }
-}
-
-function versionRecord(bytes, view, offset) {
-  return view.getUint32(offset, true) === 16 && matches(bytes, offset + 4, versionName) &&
-    view.getUint32(offset + 20, true) === 1 && view.getUint32(offset + 24, true) === 36 &&
-    /^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i.test(ascii.decode(bytes.subarray(offset + 28, offset + 64)));
-}
 
 function readLayout(bytes, view, material, scale) {
   const size = bytes.length;
@@ -47,7 +24,7 @@ function readLayout(bytes, view, material, scale) {
   const readLayer = (start, body) => {
     if (body + 38 > size || u32(body) !== 4) return null;
     const name = wideString(bytes, body + 20, size - 14);
-    if (!name || /[\x00-\x1f]/u.test(name.value)) return null;
+    if (!name?.value || name.value.length > 254 || /[\x00-\x1f]/u.test(name.value)) return null;
     const id = bytes.subarray(body + 4, body + 20);
     if (!id.some(Boolean)) return null;
     return { start, id, name: name.value.trim(), objects: name.end + 14, count: u32(name.end + 10) };
@@ -77,7 +54,7 @@ function readLayout(bytes, view, material, scale) {
   const body = sheet + sheetClass.length;
   if (body + 68 > size || u32(body) !== 3 || !versionRecord(bytes, view, body + 4)) return null;
   const name = wideString(bytes, body + 68, size - 46);
-  if (!name || size - 64 < name.end + 46 || !versionRecord(bytes, view, size - 64) ||
+  if (!name?.value || size - 64 < name.end + 46 || !versionRecord(bytes, view, size - 64) ||
     !matches(bytes, size - 36, bytes.subarray(body + 32, body + 68))) return null;
   const stock = name.end;
   if (u32(stock) !== 8 || bytes[stock + 4] !== Number(material.sourceUnits === 'mm') || bytes[stock + 5] !== 1 ||
@@ -210,7 +187,7 @@ function readContour(bytes, view, offset, layer, scale, classes) {
   const end = skipTabs(view, position, limit, count, classes);
   if (end === null) return null;
   const closed = supported && dist(points[0], points.at(-1)) < tolerance;
-  return { end, closed, points: supported ? cleanPoints(points, closed) : [] };
+  return { end, closed, originalId: archiveId(ownId), points: supported ? cleanPoints(points, closed) : [] };
 }
 
 export function readEditableContours(bytes, material) {
@@ -221,7 +198,7 @@ export function readEditableContours(bytes, material) {
   if (!layout) return null;
   const { layers, sheetId } = layout;
   const classes = objectClasses(bytes, view);
-  const shapes = [];
+  const shapes = [], liveText = [];
   let skipped = 0, totalPoints = 0;
   const visit = (layer, start, count, prefix, depth, sourceGroup) => {
     let position = start;
@@ -238,6 +215,26 @@ export function readEditableContours(bytes, material) {
         }
         continue;
       }
+      const textTag = classes.read(textClass, position, layer.limit);
+      if (textTag && readObjectId(bytes, view, textTag.body, layer)) {
+        const text = readLiveText(bytes, view, textTag.body, layer.limit, sheetId);
+        if (text) {
+          const { end, ...content } = text;
+          liveText.push({ layer: layer.name, ...content });
+          classes.confirm(textClass, textTag.tag);
+          const hasNext = end !== null && [contourClass, groupClass, textClass].some(type => {
+            const next = classes.read(type, end, layer.limit);
+            return next && readObjectId(bytes, view, next.body, layer);
+          });
+          if (end !== null && (index === count - 1 || hasNext)) {
+            skipped++;
+            position = end;
+            continue;
+          }
+          skipped += count - index;
+          return null;
+        }
+      }
       const contourTag = classes.read(contourClass, position, layer.limit);
       const record = contourTag && readContour(bytes, view, contourTag.body, layer, scale, classes);
       // Resume at the next typed layer when an object has no verified boundary.
@@ -247,7 +244,7 @@ export function readEditableContours(bytes, material) {
       }
       classes.confirm(contourClass, contourTag.tag);
       position = record.end;
-      const { points, closed } = record;
+      const { points, closed, originalId } = record;
       const box = bounds(points);
       if (points.length < (closed ? 3 : 2) || points.length > MAX_VERTICES || shapes.length >= MAX_SHAPES ||
         totalPoints + points.length > MAX_PROJECT_POINTS || box.left < -tolerance || box.bottom < -tolerance ||
@@ -257,7 +254,7 @@ export function readEditableContours(bytes, material) {
       }
       totalPoints += points.length;
       const name = `${(layer.name || 'Contour').slice(0, 85)} · ${path}`.slice(0, 100);
-      shapes.push({ name, points, closed, ...(sourceGroup ? { sourceGroup } : {}) });
+      shapes.push({ name, points, closed, originalId, ...(sourceGroup ? { sourceGroup } : {}) });
     }
     return position;
   };
@@ -265,5 +262,5 @@ export function readEditableContours(bytes, material) {
     if (layer.count > Math.floor((layer.limit - layer.objects) / 2)) return null;
     visit(layer, layer.objects, layer.count, '', 0);
   }
-  return { shapes, skipped };
+  return { shapes, skipped, ...(liveText.length ? { liveText } : {}) };
 }

@@ -318,8 +318,9 @@ export function scene(state, pathsMarkup, rapidMarkup, draftMarkup) {
 export function dialogBody(kind, state, data = {}) {
   const { project } = state;
   if (kind === 'crv') {
-    const { material, filename, product, version, previewUrl, editable, hasVectors, hasStoredToolpaths } = data;
+    const { material, filename, product, version, previewUrl, editable, hasVectors, hasStoredToolpaths, savedToolpaths, profileDrafts } = data;
     const contours = editable?.shapes.length ?? 0;
+    const liveText = editable?.liveText ?? [];
     return { title: 'Vectric project inspection', description: `${filename} · ${product} ${version}`,
       body: `${previewUrl ? `<img class="crv-preview" src="${h(previewUrl)}" alt="Embedded Vectric drawing preview">` : '<p class="dialog-description">This project has no supported embedded preview.</p>'}
         ${material ? `<div class="crv-dimensions" aria-label="Source stock dimensions">
@@ -327,7 +328,13 @@ export function dialogBody(kind, state, data = {}) {
           <div><span>Length</span><strong>${round(material.height)} mm</strong></div>
           <div><span>Thickness</span><strong>${round(material.thickness)} mm</strong></div>
         </div>` : '<p class="dialog-description">The source material record is outside the verified stock layouts.</p>'}
-        <p class="dialog-description">${contours ? `${contours} editable ${contours === 1 ? 'contour' : 'contours'} available.${editable.skipped ? ` ${editable.skipped} source ${editable.skipped === 1 ? 'object requires' : 'objects require'} SVG or DXF transfer.` : ''}` : hasVectors ? 'No editable contours recovered. Export SVG or DXF from Vectric to transfer vectors.' : 'The project contains no supported vector stream.'}${hasStoredToolpaths ? ' Recreate saved toolpaths in OpenRoute.' : ''}</p>
+        <p class="dialog-description">${contours ? `${contours} editable ${contours === 1 ? 'contour' : 'contours'} available.${editable.skipped ? ` ${editable.skipped} source ${editable.skipped === 1 ? 'object requires' : 'objects require'} SVG or DXF transfer.` : ''}` : hasVectors ? 'No editable contours recovered. Export SVG or DXF from Vectric to transfer vectors.' : 'The project contains no supported vector stream.'}${hasStoredToolpaths && !savedToolpaths?.length ? ' Recreate saved toolpaths in OpenRoute.' : ''}</p>
+        ${liveText.length ? `<details class="crv-records"><summary>Live text (${liveText.length})</summary><ul>${liveText.map(item =>
+          `<li>${h(item.text)} <small>${h(item.font)} · ${h(item.layer)}</small></li>`).join('')}</ul></details>` : ''}
+        ${savedToolpaths?.length ? `<details class="crv-records"><summary>Saved toolpaths (${savedToolpaths.length})</summary><ol>${savedToolpaths.map(item =>
+          `<li>${h(item.name)}${item.kind ? ` <small>${h(item.kind)}${item.cutDepth !== undefined ? ` · ${round(item.cutDepth)} mm cut depth` : ''}</small>` : ''}</li>`).join('')}</ol></details>` : ''}
+        ${profileDrafts?.length ? `<label class="check-control"><input type="checkbox" data-field="crv.drafts"><span>Include disabled profile drafts (${profileDrafts.length})</span></label>
+          <p class="dialog-description">Choose the cutter and review tab placement before enabling drafts. OpenRoute generates fresh motion.</p>` : ''}
         <div class="dialog-footer">${button('close-dialog', 'Close', '', 'outline')}
         ${button('crv-stock', 'Start job with this stock', 'layers', contours ? 'outline' : 'primary', material ? '' : 'disabled')}
         ${contours ? button('crv-contours', 'Import editable contours', '', 'primary') : ''}</div>` };

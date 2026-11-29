@@ -1,5 +1,7 @@
-import { MAX_CFB_BYTES, readCompound } from './compound.js';
+import { EPS } from '../geometry.js';
+import { CompoundFormatError, MAX_CFB_BYTES, readCompound } from './compound.js';
 import { readEditableContours } from './contours.js';
+import { readStoredToolpaths } from './stored-toolpaths.js';
 
 function readIdentity(bytes) {
   if (!bytes || bytes.length < 12 || bytes[0] !== 1 || bytes[1] || bytes[2] || bytes[3]) {
@@ -56,6 +58,20 @@ export function inspectCrv(buffer) {
   const preview = readPreview(compound.read('PreviewData/Preview2D_GIF', 512 * 1024));
   const vectorPath = 'VectorData/2dDataV2';
   const editable = material ? readEditableContours(compound.read(vectorPath, MAX_CFB_BYTES), material) : null;
+  const toolpathPath = 'Toolpaths/ToolpathData';
+  const hasStoredToolpaths = compound.paths.includes(toolpathPath);
+  let savedToolpaths = null;
+  if (hasStoredToolpaths && identity.version.startsWith('12.0')) {
+    try {
+      savedToolpaths = readStoredToolpaths(compound.read(toolpathPath, MAX_CFB_BYTES), editable?.shapes);
+    } catch (error) {
+      if (!(error instanceof CompoundFormatError)) throw error;
+    }
+  }
+  const vectors = new Map(editable?.shapes.map(item => [item.originalId, item]));
+  const profileDrafts = material ? (savedToolpaths ?? []).filter(source => source.profile &&
+    source.startDepth + source.cutDepth <= material.thickness + EPS &&
+    (source.profile.side === 'on' && !source.profile.tabs || source.profile.selection.every(id => vectors.get(id)?.closed))) : [];
   return { ...identity, material, preview, editable, hasVectors: compound.paths.includes(vectorPath),
-    hasStoredToolpaths: compound.paths.includes('Toolpaths/ToolpathData') };
+    hasStoredToolpaths, savedToolpaths, profileDrafts };
 }

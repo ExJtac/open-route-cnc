@@ -291,3 +291,6 @@ kbd { border: 1px solid #ccdcd4; background: #fafdfe; padding: 1px 3px; border-r
 .crv-dimensions > div { padding: 8px; background: #edf5f0; border-radius: 7px; }
 .crv-dimensions span, .crv-dimensions strong { display: block; font-size: 11px; }
 .crv-dimensions span { color: #527068; }
+.crv-records { margin: 10px 0; }
+.crv-records summary { cursor: pointer; font-weight: 650; }
+.crv-records li { white-space: pre-wrap; overflow-wrap: anywhere; }
