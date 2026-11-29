@@ -1,6 +1,7 @@
 import { bounds, pathData, round } from './geometry.js';
 import { icon } from './icons.js';
-import { MACHINE_TYPES, OPERATIONS } from './project.js';
+import { OPERATIONS } from './project.js';
+import { MACHINE_TYPES, toolLengthInstruction } from './post.js';
 
 export const escapeHtml = value => String(value).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 const h = escapeHtml;
@@ -259,7 +260,10 @@ export function dialogBody(kind, state, data = {}) {
         ${num('Z below stock top', 'machine.depth', m.depth)}${num('Z above stock top', 'machine.clearance', m.clearance)}
         ${num('Maximum feed', 'machine.maxFeed', m.maxFeed, 'mm/min')}${num('Maximum spindle speed', 'machine.maxRPM', m.maxRPM, 'rpm')}</div>
         ${select('Spindle control', 'machine.spindle', m.spindle, [['manual', 'Manually switched'], ['controlled', 'Controlled by G-code']])}
-        ${num('Controlled spindle start delay', 'machine.spinUp', m.spinUp, 's')}` };
+        ${num('Controlled spindle start delay', 'machine.spinUp', m.spinUp, 's')}
+        <div id="mach3-dwell" ${m.post === 'mach3' ? '' : 'hidden'}>
+          ${select('Mach3 G04 dwell units', 'machine.mach3Dwell', m.mach3Dwell, [['s', 'Seconds'], ['ms', 'Milliseconds']])}
+        </div>` };
   }
   if (kind === 'tool') {
     const t = data.item, p = 'tool.';
@@ -286,7 +290,7 @@ export function dialogBody(kind, state, data = {}) {
     body: `<div class="fields grid2">${button('blank-project', 'Blank job', 'plus', 'primary wide')}${button('demo-project', 'Sample tray', 'layers', 'outline wide')}</div>` };
   if (kind === 'review') {
     const selected = data.files[data.fileIndex];
-    return { title: 'Review machine files', description: 'Inspect the program in your controller before cutting. Confirm G54, tool, workholding, spindle and Z clearance. Output clears G92 offsets and tool length compensation.',
+    return { title: 'Review machine files', description: `Confirm G54, tool, workholding, spindle and Z clearance in the controller. The program clears G92 offsets. ${toolLengthInstruction(project.machine.post)}`,
       body: `${select('Toolpath file', 'review.file', String(data.fileIndex), data.files.map((f, index) => [String(index), f.name]))}
         <pre class="gcode" tabindex="0" aria-label="Generated G-code">${h(selected.text)}</pre>
         <label class="check-control"><input data-field="review.approved" type="checkbox" ${data.approved ? 'checked' : ''}><span>I checked these job settings for my machine.</span></label>

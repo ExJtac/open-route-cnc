@@ -11,7 +11,7 @@ Open the HTML file from the [GitHub release](https://github.com/ExJtac/open-rout
 1. **Design.** Set stock, clearance, work origin, and machine envelope. Draw a rectangle, circle, line, or polygon. Drag vectors to move them, or use the Vectors panel for numeric position and dimensions. Shift-click to select multiple vectors.
 2. **Toolpaths.** Assign selected vectors, set cutting depth and tool, and put the operations in machining order. Use the tool library to set feed, plunge, stepdown, stepover, and spindle speed.
 3. **Preview.** Scrub programmed motion or inspect the approximate isometric stock. Feed time excludes travel, acceleration, dwell, and tool changes.
-4. **Export.** Choose Grbl 1.1 or LinuxCNC and millimeters or inches. Review the G-code and download each operation separately. Use the listed order, the correct tool, and a verified G54 with Z zero on the stock top. Output clears G92 offsets and tool length compensation. Confirm machine fit, cutter reach, workholding, spindle setup, and clearance in your controller before any live cut.
+4. **Export.** Choose your controller and millimeters or inches. Review the G-code and download each operation separately. Use the listed order, the correct tool, and a verified G54 with Z zero on the stock top. Output clears G92 offsets. Use the post-specific tool-length instructions shown during export. Confirm machine fit, cutter reach, workholding, spindle setup, and clearance in your controller before any live cut.
 
 Save **.oroute** to keep a portable project that includes the drawing, stock, workholding, settings, tools, and operation order. Open it to replace the current draft, or import an SVG or DXF to add to the draft.
 
@@ -27,9 +27,18 @@ Save **.oroute** to keep a portable project that includes the drawing, stock, wo
 | Engrave and drill | Fixed-depth line engraving and peck drilling at selected vector bounding-box centers. |
 | V-carve | Variable-depth toolpaths for strictly convex polygons of up to 48 vertices. The outline must fit within the selected V-bit width and configured maximum depth. |
 | Workholding | Rectangular keep-outs inside the stock, cutter-sweep checks for those regions, and clearance checks against their entered heights. |
-| Posts | Individual files for Grbl 1.1 and LinuxCNC. Manual or controller-driven spindle. Intended for standard three-axis routers. [Grbl G-code reference](https://github.com/gnea/grbl#grbl-v11-features), [LinuxCNC G-code reference](https://www.linuxcnc.org/docs/html/gcode.html) |
+| Posts | Grbl 1.1, grblHAL, FluidNC, LinuxCNC, Mach3 Mill, and MASSO G3. Each operation gets a separate file for standard three-axis milling. |
 
 Design dimensions are millimeters. Curves are tessellated for machining. Closed vectors retain their closure, and the cutter compensation engine works on a 0.001 mm integer grid. Stock preview samples the cutter path on a raster, so details smaller than a cell are approximate. Start depth below the stock top assumes the material above that plane has already been cleared. Machine control, rotary axes, arbitrary nonconvex V-carving, 3D relief machining, production nesting, and Vectric project compatibility are outside this release.
+
+## Controller settings
+
+| Controller | Output | Setup |
+| --- | --- | --- |
+| Grbl 1.1, grblHAL, FluidNC | `.nc` | Uses the shared linear-motion subset and second-based spindle dwell. [Grbl](https://github.com/gnea/grbl#grbl-v11-features), [grblHAL](https://github.com/grblHAL/core#supported-g-codes), [FluidNC](https://github.com/bdring/fluidnc-wiki-content/blob/main/features/grbl_compatibility.md) |
+| LinuxCNC | `.ngc` | Selects exact path mode and uses second-based spindle dwell. [LinuxCNC G-code](https://www.linuxcnc.org/docs/html/gcode.html) |
+| Mach3 Mill | `.tap` | Selects exact stop mode. Match the G04 dwell setting to the controller profile. [Mach3 Mill manual](https://www.machsupport.com/wp-content/uploads/2013/02/Mach3Mill_1.84.pdf) |
+| MASSO G3 | `.nc` | Keeps controller-managed tool length compensation and uses millisecond spindle dwell. Verify the installed tool and its measured length offset before starting each file. [Supported G-codes](https://docs.masso.com.au/supported-g-codes/), [MASSO tool setter](https://docs.masso.com.au/wiring-and-setup/touch-plate) |
 
 ## Develop
 

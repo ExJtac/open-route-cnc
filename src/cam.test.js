@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { planJob, outputFiles } from './cam.js';
+import { planJob } from './cam.js';
+import { outputFiles } from './post.js';
 import { bounds, rectangle, pt } from './geometry.js';
 import { demoProject, encodeProject, makeOperation, newProject, shape, validateProject } from './project.js';
 import { importDxf } from './exchange.js';
@@ -136,4 +137,36 @@ test('planar DXF import scales inches, and fails transactionally on mixed geomet
   const unsupported = '0\nSPLINE\n70\n0';
   assert.throws(() => importDxf(dxf(circle + '\n' + unsupported)), /SPLINE/);
   assert.throws(() => importDxf(dxf(circle.replace('30\n0', '30\n1'))), /nonzero Z/);
+});
+
+test('MASSO G3 keeps controller tool offsets and encodes milliseconds', () => {
+  const project = fixture('engrave');
+  Object.assign(project.machine, { post: 'masso', spindle: 'controlled', spinUp: 1.25 });
+  const [file] = outputFiles(planJob(project));
+  assert.match(file.name, /\.nc$/);
+  assert.match(file.text, /G17 G40 G54 G69 G80 G90 G94\nG92\.1/);
+  assert.match(file.text, /M3 S16000\nG4 P1250\nG0 X/);
+  assert.match(file.text, /G0 Z6\.0000\nM5\nM30\n$/);
+  assert.doesNotMatch(file.text, /\bG49\b|\bG61\b|\bM6\b/);
+});
+
+test('Mach3 Mill selects its controller-dependent dwell mode and resets scaling', () => {
+  const project = fixture('engrave');
+  Object.assign(project.machine, { post: 'mach3', spindle: 'controlled', spinUp: 1.25 });
+  const filesInSeconds = outputFiles(planJob(project));
+  assert.match(filesInSeconds[0].name, /\.tap$/);
+  assert.match(filesInSeconds[0].text, /G15 G17 G40 G49 G50 G54 G69 G80 G90 G94\nG61/);
+  assert.match(filesInSeconds[0].text, /G4 P1\.250\n/);
+  project.machine.mach3Dwell = 'ms';
+  assert.match(outputFiles(planJob(project))[0].text, /G4 P1250\n/);
+});
+
+test('grblHAL and FluidNC use the documented Grbl-compatible motion subset', () => {
+  const project = fixture('engrave');
+  const [legacy] = outputFiles(planJob(project));
+  for (const post of ['grblhal', 'fluidnc']) {
+    project.machine.post = post;
+    assert.deepEqual(outputFiles(planJob(project)).map(({ name, text }) => ({ name, text })),
+      [{ name: legacy.name, text: legacy.text }]);
+  }
 });

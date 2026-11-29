@@ -4,7 +4,8 @@ import './style.css';
 import morphdom from 'morphdom';
 import { bounds, dist, pathData, pt, rectangle, round } from './geometry.js';
 import { demoProject, drawingShape, encodeProject, id, makeOperation, newProject, OPERATIONS, shape, validateProject } from './project.js';
-import { outputFiles, planJob } from './cam.js';
+import { planJob } from './cam.js';
+import { outputFiles } from './post.js';
 import { exportSvg, importFile, MAX_FILE_BYTES } from './exchange.js';
 import { drawStock, simulationMoves } from './preview.js';
 import { button, dialogBody, escapeHtml, scene, shell } from './ui.js';
@@ -329,6 +330,8 @@ document.addEventListener('change', event => {
           data.approved = value;
           dialog.querySelector('[data-action="download-gcode"]').disabled = !value;
         }
+      } else if (field === 'machine.post') {
+        dialog.querySelector('#mach3-dwell').hidden = value !== 'mach3';
       } else if (field === 'tool.kind') {
         dialog.querySelector('[data-field="tool.angle"]').disabled = value !== 'vbit';
       }

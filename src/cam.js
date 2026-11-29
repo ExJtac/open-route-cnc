@@ -1,5 +1,5 @@
 import { area, bounds, cross, dist, edges, EPS, mix, nestedRings, offsetPolygons, pt, segmentHitsBox } from './geometry.js';
-import { MACHINE_TYPES, validateProject } from './project.js';
+import { validateProject } from './project.js';
 
 const MAX_MOVES = 100000;
 const MAX_REGION_VERTICES = 2400;
@@ -271,46 +271,4 @@ export function planJob(source) {
     }
   }
   return { project, operations, blockers, notes, moves, cutDistance, seconds };
-}
-
-export function outputFiles(plan) {
-  requireCondition(!plan.blockers.length && plan.operations.length, 'Resolve all toolpath checks before exporting.');
-  const { stock, machine, name } = plan.project;
-  const output = MACHINE_TYPES.find(post => post.id === machine.post);
-  const scale = machine.units === 'in' ? 1 / 25.4 : 1;
-  const digits = machine.units === 'in' ? 5 : 4;
-  const coord = v => (Math.abs(v * scale) < 0.5 / 10 ** digits ? 0 : v * scale).toFixed(digits);
-  const offsetX = stock.origin === 'center' ? stock.width / 2 : 0;
-  const offsetY = stock.origin === 'center' ? stock.height / 2 : 0;
-  const comment = value => value.normalize('NFKD').replace(/[^a-zA-Z0-9_. /,+-]/g, '').trim();
-  const slug = value => comment(value).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 45);
-  return plan.operations.map(({ operation, tool, moves }, i) => {
-    const index = String(i + 1).padStart(2, '0');
-    const lines = [
-      `(OpenRoute CNC - ${comment(name)})`,
-      `(${index} ${comment(operation.name)} - ${comment(tool.name)})`,
-      `(G54 origin ${stock.origin}, Z zero at stock top)`,
-      '(Check fixture, work offset, tool and program in your controller)',
-      machine.units === 'in' ? 'G20' : 'G21',
-      'G17 G40 G49 G54 G90 G94',
-    ];
-    if (machine.post === 'linuxcnc') lines.push('G80 G61');
-    lines.push('G92.1');
-    lines.push('M5', `G0 Z${coord(stock.clearance)}`);
-    if (machine.spindle === 'controlled') {
-      lines.push(`M3 S${Math.round(tool.rpm)}`);
-      if (machine.spinUp) lines.push(`G4 P${machine.spinUp.toFixed(3)}`);
-    }
-    else lines.push(`(Set manual spindle to configured ${Math.round(tool.rpm)} RPM before running)`);
-    let previous = null;
-    for (const move of moves) {
-      if (move.type === 'rapid') lines.push(`G0 X${coord(move.x - offsetX)} Y${coord(move.y - offsetY)}`);
-      else if (move.type === 'lift') lines.push(`G0 Z${coord(move.z)}`);
-      else if (previous?.x === move.x && previous.y === move.y) lines.push(`G1 Z${coord(move.z)} F${coord(move.feed)}`);
-      else lines.push(`G1 X${coord(move.x - offsetX)} Y${coord(move.y - offsetY)} Z${coord(move.z)} F${coord(move.feed)}`);
-      previous = move;
-    }
-    lines.push('M5', 'M2');
-    return { name: `${slug(name) || 'job'}-${index}-${slug(operation.name) || 'operation'}.${output.extension}`, text: lines.join('\n') + '\n', operation, tool };
-  });
 }
