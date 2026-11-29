@@ -56,7 +56,7 @@ Choose a **.crv** file up to 16 MB from **Open**. OpenRoute reads it locally and
 
 Compare the editable drawing with the source preview before assigning toolpaths. Use SVG or DXF to transfer geometry outside the verified layouts, including live text and multi-sheet drawings. Recreate any saved toolpaths and tabs in OpenRoute.
 
-Editable import recovered 27 contours from Vectric's public [simple sign](https://www.vectric.com/vectric-community/free-projects/free-trial-projects/create-a-simple-sign/) and 13 from its [V-carved sign](https://www.vectric.com/vectric-community/free-projects/free-trial-projects/create-a-v-carved-sign/). The metric [profile toolpath sample](https://www.vectric.com/vectric-community/free-projects/free-trial-projects/import-vectors-and-create-profile-toolpaths/) opens in inspection mode because it has multiple sheets.
+Editable import recovered 27 contours from Vectric's public [simple sign](https://www.vectric.com/vectric-community/free-projects/free-trial-projects/create-a-simple-sign/) and 14 from its [V-carved sign](https://www.vectric.com/vectric-community/free-projects/free-trial-projects/create-a-v-carved-sign/). The metric [profile toolpath sample](https://www.vectric.com/vectric-community/free-projects/free-trial-projects/import-vectors-and-create-profile-toolpaths/) opens in inspection mode because it has multiple sheets.
 
 ## Nest parts on a sheet
 

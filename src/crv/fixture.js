@@ -37,7 +37,7 @@ function fixtureVectors(material, { multiSheet, unknownFirst, wrongOwner, gap, o
     });
     const matrix = circle ? doubles([-1, 0, 100 * scale, 0, 1, 0, 0, 0, 1]) : identity;
     return Buffer.concat([tag, words(10), id, owner, Buffer.alloc(120), matrix,
-      versionRecord, words(2), bytes(7, 128), words(7, circle ? 0 : 0xffffffff), doubles([0.00004]), Buffer.alloc(10),
+      versionRecord, words(2), bytes(7, 128), words(7, circle || tabs.length ? 0 : 0xffffffff), doubles([0.00004]), Buffer.alloc(10),
       words(spans.length), ...records, id, words(0xffffffff), bytes(Number(Boolean(hasTab)), 0),
       Buffer.alloc(hasTab ? 16 : 0, 7), words(tabs.length), ...tabs]);
   };

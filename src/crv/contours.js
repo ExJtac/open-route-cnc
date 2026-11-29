@@ -168,9 +168,8 @@ function readContour(bytes, view, offset, layer, scale, classes) {
   if (geometry + 32 > limit || geometry > offset + 768 ||
     !matches(bytes, geometry + 18, [0, 0, 0, 0, 0, 0, 0, 0, 0, 0])) return null;
   const count = u32(geometry + 28);
-  const taggedCircle = u32(geometry + 6) === 0;
   let position = geometry + 32;
-  if (!count || count > Math.floor((limit - position) / 61) || (taggedCircle && count !== 4)) return null;
+  if (!count || count > Math.floor((limit - position) / 61)) return null;
   let supported = sheetSpaceMatrix(view, geometry - 140) && count <= MAX_VERTICES;
   const points = [];
   const readPoint = index => pt(f64(index) * scale, f64(index + 8) * scale);
@@ -182,7 +181,7 @@ function readContour(bytes, view, offset, layer, scale, classes) {
   for (let i = 0; i < count; i++) {
     const type = bytes[position];
     const length = spanSizes[type];
-    if (!length || (taggedCircle && type !== 1) || position + length > limit || u32(position + 1) !== 2 ||
+    if (!length || position + length > limit || u32(position + 1) !== 2 ||
       u32(position + 5) !== spanSchemas[type] || u32(position + 57) !== 1) return null;
     if (supported) {
       const a = readPoint(position + 9), b = readPoint(position + 33);
