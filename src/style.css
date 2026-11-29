@@ -280,3 +280,8 @@ kbd { border: 1px solid #ccdcd4; background: #fafdfe; padding: 1px 3px; border-r
   .toolbar .zoom-tools .icon-button { width: 21px; }
   #zoom-display { width: 28px; }
 }
+
+.nesting-preview { width: 100%; height: 210px; background: #edf3f1; border-radius: 7px; }
+.nesting-preview rect { fill: #f9fcfa; stroke: #a1b7af; }
+.nesting-preview path { fill: none; stroke-width: 1.35; vector-effect: non-scaling-stroke; }
+.nesting-result { color: #36534a; font-size: 12px; margin-top: 7px; }

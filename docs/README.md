@@ -30,7 +30,7 @@ Save **.oroute** to keep a portable project that includes the drawing, stock, wo
 | Workholding | Rectangular keep-outs inside the stock, cutter-sweep checks for those regions, and clearance checks against their entered heights. |
 | Posts | Grbl 1.1, grblHAL, FluidNC, LinuxCNC, Mach3 Mill, and MASSO G3. Each operation gets a separate file for standard three-axis milling. |
 
-Design dimensions are millimeters. Curves are tessellated for machining. Closed vectors retain their closure, and the cutter compensation engine works on a 0.001 mm integer grid. Stock preview samples the cutter path on a raster, so details smaller than a cell are approximate. Start depth below the stock top assumes the material above that plane has already been cleared. Machine control, rotary axes, undercut machining, production nesting, and Vectric project compatibility are outside this release.
+Design dimensions are millimeters. Curves are tessellated for machining. Closed vectors retain their closure, and the cutter compensation engine works on a 0.001 mm integer grid. Stock preview samples the cutter path on a raster, so details smaller than a cell are approximate. Start depth below the stock top assumes the material above that plane has already been cleared. Machine control, rotary axes, undercut machining, multi-sheet nesting, and Vectric project compatibility are outside this release.
 
 ## Machine a 3D relief
 
@@ -47,6 +47,12 @@ The importer accepts one model of up to 12,000 triangles and 2 MB. It uses the u
 Import lettering converted to closed SVG paths and select the outer outlines and any inner counters together. The **Automatic** V-carve strategy uses medial paths for separate convex outlines up to 48 vertices when the complete relief fits the chosen bit and depth. It uses raster paths for other valid outlines, including concave shapes and nested holes.
 
 Use **Raster (complex)** to apply a maximum depth to wide regions and preserve holes even when the outline cannot fit the full V profile. The depth is limited by the entered maximum and tool diameter. Sampling distance and tool stepover determine how closely the raster approaches corners and flat areas. Overlapping, touching, or self-crossing outlines need cleanup before carving.
+
+## Nest parts on a sheet
+
+Select the closed outlines in **Design → Vectors**, then choose **Nest parts**. Set part spacing, stock border, copies, and the rotation increment. The layout uses polygon contact and clearance, so a smaller part can fit into the concave space beside another part. To allow placement inside a hole, select its closed outline along with the outer part and enable **Place parts inside selected holes**.
+
+Contained vectors move with the part, and copies inherit the original vectors' toolpath assignments. Clamps, reliefs, and unselected work reserve space. The preview shows the proposed arrangement first. Apply it when all parts fit, then review the recalculated toolpaths. Nesting uses a single rectangular sheet and a bounded placement search.
 
 ## Controller settings
 

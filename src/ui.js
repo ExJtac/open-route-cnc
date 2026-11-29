@@ -148,6 +148,7 @@ function vectorsPanel({ project, selected }) {
     (focus ? section('Vector properties', `${input('Name', 'shape.name', focus.name)}
       <div class="fields grid2">${num('Left X', 'shape.left', b.left)}${num('Bottom Y', 'shape.bottom', b.bottom)}</div>
       <div class="fields grid2">${num('Width', 'shape.width', b.width, 'mm', b.width === 0)}${num('Height', 'shape.height', b.height, 'mm', b.height === 0)}</div>`) : '') +
+    section('Nesting', button('nesting', 'Nest parts', 'layers', 'outline wide', chosen.some(item => item.closed) ? '' : 'disabled')) +
     section('Vector files', button('save-svg', 'Export SVG', 'arrow-down-to-line', 'outline wide', project.shapes.length ? '' : 'disabled'));
 }
 
@@ -300,6 +301,25 @@ export function scene(state, pathsMarkup, rapidMarkup, draftMarkup) {
 
 export function dialogBody(kind, state, data = {}) {
   const { project } = state;
+  if (kind === 'nesting') {
+    const { layout, options } = data;
+    const { width, height } = project.stock;
+    const paths = (vectors, color) => vectors.map(vector =>
+      `<path d="${pathData(vector.points, vector.closed)}" stroke="${color}"><title>${h(vector.name)}</title></path>`).join('');
+    const stock = layout ? `<svg class="nesting-preview" viewBox="0 ${-height} ${width} ${height}" role="img" aria-label="Nested part layout">
+      <rect x="0" y="${-height}" width="${width}" height="${height}"/>
+      ${paths(layout.fixed, '#80958d')}${paths(layout.preview, '#167259')}</svg>
+      <p class="nesting-result">${layout.placed} of ${layout.total} parts placed.${layout.missing.length ? ` Unplaced: ${h([...new Set(layout.missing)].join(', '))}.` : ''}</p>` : '';
+    return { title: 'Nest parts', description: 'Lay out the selected outlines on this sheet. Vectors inside each part move with it.',
+      body: `<div class="fields grid2">${num('Part spacing', 'nesting.gap', options.gap)}
+        ${num('Stock border', 'nesting.border', options.border)}
+        ${num('Copies per part', 'nesting.copies', options.copies, '')}
+        ${select('Rotation increment', 'nesting.rotation', String(options.rotation), [['0', 'None'], ['90', '90°'], ['45', '45°'], ['30', '30°'], ['15', '15°']])}</div>
+        <label class="check-control"><input data-field="nesting.useHoles" type="checkbox" ${options.useHoles ? 'checked' : ''}><span>Place parts inside selected holes</span></label>
+        <div id="nest-preview" ${layout ? '' : 'hidden'}>${stock}</div>
+        <div class="dialog-footer">${button('calculate-nesting', 'Calculate layout', '', 'outline')}
+          ${button('apply-nesting', 'Apply layout', 'check', 'primary', layout?.result ? '' : 'disabled')}</div>` };
+  }
   if (kind === 'settings') {
     const m = project.machine;
     return { title: 'Machine setup', description: 'Set the usable work envelope with the chosen stock, fixture and work zero. Design values remain in millimeters.',

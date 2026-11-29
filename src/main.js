@@ -6,6 +6,7 @@ import { bounds, dist, pathData, pt, rectangle, round } from './geometry.js';
 import { demoProject, drawingShape, encodeProject, id, makeOperation, newProject, OPERATIONS, reliefDemoProject, shape, usesRelief, validateProject } from './project.js';
 import { planJob } from './cam.js';
 import { outputFiles } from './post.js';
+import { nestProject } from './nesting/layout.js';
 import { importStl, modelBounds } from './relief/model.js';
 import { exportSvg, importFile, MAX_FILE_BYTES } from './exchange.js';
 import { drawModel, drawStock, simulationMoves } from './preview.js';
@@ -220,6 +221,29 @@ function action(command, event) {
     case 'settings': openDialog('settings'); return;
     case 'help': openDialog('help'); return;
     case 'open': filePicker.click(); return;
+    case 'nesting':
+      openDialog('nesting', { base: project, selection: state.selected.slice(),
+        options: { gap: 4, border: 4, copies: 1, rotation: 90, useHoles: false }, layout: null });
+      return;
+    case 'calculate-nesting': {
+      const data = state.modal.data;
+      if (data.base !== project) throw new Error('The active job changed. Reopen nesting to calculate a new layout.');
+      const fields = [...dialog.querySelectorAll('[data-field^="nesting."]')];
+      data.options = Object.fromEntries(fields.map(el => [el.dataset.field.split('.')[1], valueOfField(el)]));
+      data.options.rotation = Number(data.options.rotation);
+      data.layout = nestProject(project, data.selection, data.options);
+      renderDialog();
+      return;
+    }
+    case 'apply-nesting': {
+      const { layout, base } = state.modal.data;
+      if (base !== project || !layout?.result) throw new Error('Calculate a complete layout for the current job first.');
+      state.selected = layout.preview.map(vector => vector.id);
+      update(layout.result, { fit: true });
+      closeDialog();
+      message(`Nested ${layout.placed} parts.`);
+      return;
+    }
     case 'save': download(`${filename()}.oroute`, encodeProject(project), 'application/json'); message('Project file saved.'); return;
     case 'save-svg': download(`${filename()}.svg`, exportSvg(project), 'image/svg+xml'); return;
     case 'apply-dialog': applyModal(); return;
@@ -352,6 +376,12 @@ document.addEventListener('change', event => {
   const field = element.dataset.field;
   if (!field) return;
   try {
+    if (dialog.contains(element) && field.startsWith('nesting.')) {
+      state.modal.data.layout = null;
+      dialog.querySelector('#nest-preview').hidden = true;
+      dialog.querySelector('[data-action="apply-nesting"]').disabled = true;
+      return;
+    }
     const value = valueOfField(element);
     if (dialog.contains(element)) {
       if (field.startsWith('review.')) {

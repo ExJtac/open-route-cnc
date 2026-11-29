@@ -220,3 +220,28 @@ test('selected vector boundaries constrain a 3D operation and are editable in th
   await page.getByLabel('Machining boundary').selectOption('vectors');
   await expect(stage(page).locator('path.relief-margin')).toHaveCount(1);
 });
+
+test('the nesting preview interlocks concave parts and applying it is undoable', async ({ page }) => {
+  await page.goto('/');
+  await page.getByRole('button', { name: 'New', exact: true }).click();
+  await page.getByRole('button', { name: 'Blank job' }).click();
+  await page.getByLabel('Width (X)', { exact: true }).fill('28');
+  await page.getByLabel('Width (X)', { exact: true }).press('Tab');
+  await page.getByLabel('Length (Y)', { exact: true }).fill('28');
+  await page.getByLabel('Length (Y)', { exact: true }).press('Tab');
+  const data = '<svg xmlns="http://www.w3.org/2000/svg" width="45mm" height="28mm" viewBox="0 0 45 28"><path id="Bracket" d="M0 28H25V21H7V3H0Z"/><path id="Tile" d="M28 28H43V13H28Z"/></svg>';
+  await page.locator('#file-picker').setInputFiles({ name: 'Parts.svg', mimeType: 'image/svg+xml', buffer: Buffer.from(data) });
+  const tile = page.locator('#drawing [data-vector]').nth(1).locator('.geometry');
+  await expect(tile).toHaveAttribute('d', /^M28,/);
+  await page.getByRole('button', { name: 'Nest parts' }).click();
+  await page.getByLabel('Part spacing').fill('1');
+  await page.getByLabel('Stock border').fill('1');
+  await page.getByLabel('Rotation increment').selectOption('0');
+  await page.getByRole('button', { name: 'Calculate layout' }).click();
+  await expect(page.getByText('2 of 2 parts placed.')).toBeVisible();
+  await expect(tile).toHaveAttribute('d', /^M28,/);
+  await page.getByRole('button', { name: 'Apply layout' }).click();
+  await expect(tile).not.toHaveAttribute('d', /^M28,/);
+  await page.getByRole('button', { name: 'Undo (⌘/Ctrl+Z)' }).click();
+  await expect(tile).toHaveAttribute('d', /^M28,/);
+});
