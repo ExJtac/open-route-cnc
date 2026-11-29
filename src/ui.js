@@ -81,7 +81,7 @@ export function shell(state) {
           <div id="stage" class="stage ${mode === 'pan' ? 'pan' : mode !== 'select' && page === 'design' ? 'draw' : ''}" aria-label="CNC workspace"></div>
           <div class="stage-status"><span><i class="dot"></i>${project.shapes.length} vectors${project.relief ? ' · 1 relief' : ''} <span class="divider">·</span> ${activeCount} toolpaths</span>
             <span id="workspace-hint">${workspaceHint(state)}</span>
-            <span id="position">X — &nbsp; Y —</span></div>
+            <span id="position">X — &nbsp; ${project.rotary ? 'A' : 'Y'} —</span></div>
         </div>
         ${page === 'preview' && state.view !== 'model' ? previewControls(state) : project.shapes.length && page === 'design' ? legend() : ''}
       </main>
@@ -234,6 +234,9 @@ function checks(plan) {
 
 function previewPanel(state) {
   const { plan } = state, minutes = Math.ceil(plan.seconds / 60);
+  const previewLimit = state.project.rotary
+    ? 'Rotary view shows tool centerlines. Solid lines are on the visible half and dashed lines are on the far half. Verify fixture clearance on the machine.'
+    : '3D stock approximates material removal. Verify fixturing, cutter reach, and tool changes on the machine.';
   if (state.view === 'model' && state.project.relief) {
     const model = state.project.relief;
     return section('Target relief', `<p>${h(model.name)} · ${round(model.width)} × ${round(model.width * model.aspect)} mm</p>
@@ -247,7 +250,7 @@ function previewPanel(state) {
     <div class="key-list">${plan.operations.map(item => `<div><i style="--key:${OPERATIONS[item.operation.kind].color}"></i><span>${h(item.operation.name)}</span></div>`).join('')}</div>
     <label class="check-control"><input data-field="showRapids" type="checkbox" ${state.showRapids ? 'checked' : ''}><span>Show rapid moves in toolpath view</span></label>`) +
     section('Job checks', checks(plan) + plan.notes.map(note => `<p>${h(note)}</p>`).join('')) +
-    section('Preview limits', '<p>3D stock is an approximation of the programmed cutter motion. It cannot verify fixturing, cutter reach, tool changes or your machine setup.</p>');
+    section('Preview limits', `<p>${previewLimit}</p>`);
 }
 
 function exportPanel({ plan, project }) {

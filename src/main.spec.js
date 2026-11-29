@@ -257,6 +257,7 @@ test('the rotary sample previews wrapped paths and exports a LinuxCNC A-axis pro
   await step(page, 'Preview').click();
   await page.getByRole('button', { name: 'Rotary view' }).click();
   await expect(page.getByLabel('Wrapped A-axis toolpaths')).toBeVisible();
+  await expect(page.getByText(/dashed lines are on the far half/)).toBeVisible();
   await expect(page.locator('#preview-error')).toBeHidden();
   await step(page, 'Export').click();
   await page.getByRole('button', { name: 'Review G-code' }).click();
