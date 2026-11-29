@@ -99,6 +99,36 @@ test('sample relief routes rough and finish, leaves stock for finishing, and pos
   assert.match(files[1].text, /G1 X[\d.]+ Y[\d.]+ Z-[\d.]+ F[\d.]+/);
 });
 
+test('a flat-surface scallop target sets the actual finishing row spacing without changing roughing', () => {
+  const project = reliefDemoProject();
+  const [rough, finish] = project.operations;
+  const ordinary = planJob(project);
+  finish.scallopHeight = 0.014;
+  const persisted = JSON.parse(encodeProject(project));
+  assert.equal(persisted.operations[1].scallopHeight, 0.014);
+  const finer = planJob(persisted);
+  assert.deepEqual(finer.blockers, []);
+  assert.deepEqual(finer.operations[0].moves, ordinary.operations[0].moves);
+  assert.equal(finer.operations[0].operation.id, rough.id);
+  const path = finer.operations[1];
+  const x = [...new Set(path.moves.filter(move => move.type === 'rapid').map(move => move.x))].sort((a, b) => a - b);
+  const spacing = Math.max(...x.slice(1).map((value, index) => value - x[index]));
+  close(spacing, path.rasterSpacing, 1e-10);
+  const radius = path.tool.diameter / 2;
+  const scallop = radius - Math.sqrt(radius ** 2 - (spacing / 2) ** 2);
+  assert.ok(scallop <= finish.scallopHeight);
+  assert.ok(path.rasterSpacing < ordinary.operations[1].rasterSpacing);
+  assert.ok(path.moves.length > ordinary.operations[1].moves.length);
+
+  finish.scallopHeight = 0.05;
+  assert.deepEqual(planJob(project).operations[1].moves, ordinary.operations[1].moves);
+  finish.scallopHeight = 1e-9;
+  assert.match(planJob(project).blockers[0], /scallop target/);
+  project.version = 4;
+  delete finish.scallopHeight;
+  assert.deepEqual(planJob(project).operations[1].moves, ordinary.operations[1].moves);
+});
+
 test('relief tool type, stock depth, margin, and clamp violations disable export', () => {
   const wrongTool = reliefDemoProject();
   wrongTool.operations[1].toolId = 'flat-3';
@@ -122,7 +152,7 @@ test('legacy version 1 projects load without a relief and retain 2D operations',
   delete fixture.relief;
   delete fixture.machine.mach3Dwell;
   const result = validateProject(fixture);
-  assert.equal(result.version, 4);
+  assert.equal(result.version, 5);
   assert.equal(result.relief, null);
   assert.equal(result.machine.mach3Dwell, 's');
 });

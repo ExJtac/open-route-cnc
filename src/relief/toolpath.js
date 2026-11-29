@@ -44,13 +44,25 @@ function* roughRow(points, safeHeights, z, allowance) {
   }
 }
 
-export function* reliefStrokes(surface, region, operation, tool, passes, moveLimit) {
+export function reliefRaster(region, operation, tool) {
+  const acrossSpan = operation.rasterAxis === 'x' ? region.height : region.width;
+  const radius = tool.diameter / 2;
+  const target = operation.scallopHeight;
+  // Midpoint of two parallel ball-nose passes on a flat surface.
+  const targetStep = target > 0 && target < radius ? 2 * Math.sqrt(target * (2 * radius - target)) : tool.stepover;
+  const stepover = Math.min(targetStep, tool.stepover);
+  if (stepover > radius) throw new Error('Relief stepover must be at most half the tool diameter.');
+  const intervals = Math.max(1, Math.ceil(acrossSpan / stepover));
+  return { acrossSpan, spacing: acrossSpan / intervals, rows: intervals + (region.polygons ? 0 : 1) };
+}
+
+export function* reliefStrokes(surface, region, operation, tool, passes, moveLimit, rasterSetup) {
   const alongX = operation.rasterAxis === 'x';
-  const acrossSpan = alongX ? region.height : region.width;
+  const { acrossSpan, rows } = rasterSetup;
   const closedBoundary = region.polygons?.flatMap(points => edges(alongX ? points : points.map(p => pt(p.y, p.x))));
-  const rows = Math.ceil(acrossSpan / tool.stepover) + (closedBoundary ? 0 : 1);
   const roughing = operation.kind === 'rough3d';
-  const sampleError = 'The relief needs too many cutter samples. Increase sampling distance or stepover, or use a smaller machining boundary.';
+  const spacingControl = operation.scallopHeight ? 'stepover or the scallop target' : 'stepover';
+  const sampleError = `The relief needs too many cutter samples. Increase sampling distance, ${spacingControl}, or use a smaller machining boundary.`;
   if (rows > MAX_GRID_INTERVALS || rows * (closedBoundary?.length ?? 1) > MAX_INDEX_VISITS) throw new Error(sampleError);
 
   let visits = 0;

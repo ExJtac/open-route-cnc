@@ -76,7 +76,7 @@ test('rotary jobs fail closed on incompatible setup, travel, and non-engraving o
 
 test('the rotary sample and a pre-rotary project both load with the intended stock semantics', () => {
   const sample = validateProject(JSON.parse(JSON.stringify(rotaryDemoProject())));
-  assert.equal(sample.version, 4);
+  assert.equal(sample.version, 5);
   assert.ok(sample.rotary);
   assert.equal(planJob(sample).blockers.length, 0);
   const older = newProject();

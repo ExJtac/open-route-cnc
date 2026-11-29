@@ -5,7 +5,7 @@ import { planVCarve } from './vcarve.js';
 import { variableRasterStrokes } from './raster.js';
 import { usesRelief, validateProject } from './project.js';
 import { prepareSurface } from './relief/surface.js';
-import { reliefDepth, reliefRegion, reliefStrokes } from './relief/toolpath.js';
+import { reliefDepth, reliefRaster, reliefRegion, reliefStrokes } from './relief/toolpath.js';
 
 const MAX_MOVES = 100000;
 const MAX_REGION_VERTICES = 2400;
@@ -136,7 +136,6 @@ function operationPlan(project, operation) {
   requireCondition(cutterRadius <= radius + EPS, 'The engraving depth exceeds the cutting width of this V-bit.');
   if (relief) {
     requireCondition(maxDepth > 0, 'The roughing allowance covers the entire relief depth. Reduce the allowance.');
-    requireCondition(tool.stepover <= radius, 'Relief stepover must be at most half the tool diameter.');
   }
   if (kind === 'vcarve' || kind === 'pocket' || (kind === 'profile' && side !== 'on') || (relief && operation.boundary === 'vectors')) {
     requireCondition(targets.reduce((n, item) => n + item.points.length, 0) <= MAX_REGION_VERTICES,
@@ -148,7 +147,7 @@ function operationPlan(project, operation) {
   }
 
   const moves = [];
-  let current = null, cutDistance = 0, seconds = 0, vcarveStrategy, region;
+  let current = null, cutDistance = 0, seconds = 0, vcarveStrategy, region, rasterSpacing;
   const at = (position, z, type, feed) => {
     const move = { ...position, z, type, ...(feed ? { feed } : {}) };
     requireCondition(moves.length < MAX_MOVES, 'This operation exceeds the move budget. Split it into smaller jobs.');
@@ -226,7 +225,9 @@ function operationPlan(project, operation) {
     requireCondition(region.left - radius >= MARGIN && region.bottom - radius >= MARGIN &&
       region.right + radius <= stock.width - MARGIN && region.top + radius <= stock.height - MARGIN,
       'The relief boundary, margin and cutter do not fit the stock. Reposition or scale the model, or reduce the margin.');
-    for (const stroke of reliefStrokes(surface, region, operation, tool, passes, MAX_MOVES)) traceSurface(stroke);
+    const raster = reliefRaster(region, operation, tool);
+    rasterSpacing = raster.spacing;
+    for (const stroke of reliefStrokes(surface, region, operation, tool, passes, MAX_MOVES, raster)) traceSurface(stroke);
     requireCondition(moves.length, 'There is no reachable material in this relief operation. Check the tool diameter, allowance and boundary margin.');
   } else if (kind === 'vcarve') {
     requireCondition(targets.every(s => s.closed), 'V-carving needs closed outlines.');
@@ -272,7 +273,8 @@ function operationPlan(project, operation) {
     }
   }
   at(current, stock.clearance, 'lift');
-  return { operation, tool, moves, cutDistance, seconds, ...(vcarveStrategy ? { vcarveStrategy } : {}), ...(region ? { region } : {}) };
+  return { operation, tool, moves, cutDistance, seconds, ...(vcarveStrategy ? { vcarveStrategy } : {}),
+    ...(region ? { region, rasterSpacing } : {}) };
 }
 
 export function planJob(source) {

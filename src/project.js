@@ -4,7 +4,7 @@ import { defaultRotary, circumference } from './rotary/setup.js';
 import { sampleRelief, validateFacets } from './relief/model.js';
 
 export const FORMAT = 'open-route-project';
-const VERSION = 4;
+const VERSION = 5;
 const validatedReliefs = new WeakSet();
 export const MAX_SHAPES = 160;
 export const MAX_PROJECT_POINTS = 16000;
@@ -34,6 +34,7 @@ export function makeOperation(kind, shapeIds, project) {
     ...(usesRelief(kind) ? { rasterAxis: kind === 'rough3d' ? 'x' : 'y', margin: 2.5,
       boundary: shapeIds.length ? 'vectors' : 'model', boundaryAllowance: 0,
       resolution: kind === 'rough3d' ? 0.7 : 0.4, allowance: kind === 'rough3d' ? 0.3 : 0 } : {}),
+    ...(kind === 'finish3d' ? { scallopHeight: 0 } : {}),
   };
 }
 
@@ -140,7 +141,7 @@ export function validateProject(value) {
 
   const input = obj(value, 'project');
   oneOf(input.format, 'format', [FORMAT]);
-  oneOf(input.version, 'version', [1, 2, 3, VERSION]);
+  oneOf(input.version, 'version', [1, 2, 3, 4, VERSION]);
   const name = string(input.name, 'job name');
   const s = obj(input.stock, 'stock'), m = obj(input.machine, 'machine');
   const stock = {
@@ -245,7 +246,8 @@ export function validateProject(value) {
         boundaryAllowance: number(o.boundaryAllowance ?? 0, 'relief wall allowance', 0, 500),
         resolution: number(o.resolution, 'relief sampling distance', 0.02, 25),
         allowance: number(o.allowance, 'roughing allowance', 0, 100),
-      } : {}) };
+      } : {}),
+      ...(kind === 'finish3d' ? { scallopHeight: number(o.scallopHeight ?? 0, 'flat-surface scallop target', 0, 50) } : {}) };
   });
   unique(operations.map(item => item.id), 'duplicate operation IDs');
   return { format: FORMAT, version: VERSION, name, stock, machine, tools, shapes, clamps, operations, relief, rotary };

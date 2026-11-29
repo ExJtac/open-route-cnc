@@ -196,7 +196,8 @@ function operationsPanel(state) {
 function operationForm(state, o) {
   const index = state.project.operations.indexOf(o), p = 'operation.';
   const toolOptions = state.project.tools.map(tool => [tool.id, tool.name]);
-  const resolved = state.plan.operations.find(item => item.operation.id === o.id)?.vcarveStrategy;
+  const planned = state.plan.operations.find(item => item.operation.id === o.id);
+  const resolved = planned?.vcarveStrategy;
   const vectorAssignment = `<div class="operation-meta"><span>${o.shapeIds.length} assigned vector${o.shapeIds.length === 1 ? '' : 's'}</span>
     ${button('assign', 'Use selection', '', 'text-button', state.selected.length ? '' : 'disabled')}
     ${button('select-assigned', 'Select assigned', '', 'text-button', o.shapeIds.length ? '' : 'disabled')}</div>`;
@@ -208,6 +209,8 @@ function operationForm(state, o) {
         o.boundary === 'vectors' ? num('Wall allowance', p + 'boundaryAllowance', o.boundaryAllowance) : ''}
         ${num('Sampling distance', p + 'resolution', o.resolution)}</div>
       ${o.kind === 'rough3d' ? num('Stock to leave', p + 'allowance', o.allowance) : ''}
+      ${o.kind === 'finish3d' ? `${input('Flat-surface scallop target (0 for tool stepover)', p + 'scallopHeight', o.scallopHeight, { number: true, unit: 'mm' })}
+        ${planned ? `<p>Raster row spacing ${round(planned.rasterSpacing, 4)} mm</p>` : ''}` : ''}
       ${o.boundary === 'vectors' ? vectorAssignment : ''}` : `    <div class="fields grid2">${num('Start depth', p + 'startDepth', o.startDepth)}${num(o.kind === 'vcarve' ? 'Max carve depth' : 'Cut depth', p + 'depth', o.depth)}</div>
     ${o.kind === 'vcarve' ?
       select('V-carve strategy', p + 'vcarveMode', o.vcarveMode, [['auto', 'Automatic'], ['medial', 'Medial (convex)'], ['raster', 'Raster (complex)']]) +

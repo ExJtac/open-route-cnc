@@ -15,7 +15,7 @@ Open the HTML file from the [GitHub release](https://github.com/ExJtac/open-rout
 
 When consecutive toolpaths use the same tool, choose **Review G-code → Program layout → Combine adjacent toolpaths with the same tool**. Each combined file covers the range of toolpath numbers shown in its name. Toolpaths run in the order shown in the planner, with a clearance move between them. Each tool change begins a new file.
 
-Save **.oroute** to keep a portable project that includes the drawing, stock, workholding, settings, tools, and operation order. Open it to replace the current draft, or import an SVG or DXF to add vectors to the draft. The workbench opens OpenRoute project versions 1 through 4.
+Save **.oroute** to keep a portable project that includes the drawing, stock, workholding, settings, tools, and operation order. Open it to replace the current draft, or import an SVG or DXF to add vectors to the draft. The workbench opens OpenRoute project versions 1 through 5.
 
 ## Supported work
 
@@ -41,7 +41,7 @@ Set **Ramp length** on a profile to descend along the tool centerline over that 
 1. In **Design → 3D relief**, import an STL. Orient the model so the side to machine faces positive Z. The importer treats STL coordinates as millimeters, centers the model on the stock, and scales it down to fit when needed.
 2. Set the left and bottom positions, width, relief depth, and distance from the stock top to the top of the relief. The **Target relief** view shows the highest surface at each XY location.
 3. In **Toolpaths**, add **3D roughing** with a flat end mill. Set the raster direction, boundary margin, sampling distance, and stock to leave for finishing. Choose **Model bounds** to extend the raster beyond the relief footprint, **Stock bounds** to machine across the stock, or **Selected vectors** to keep the cutter inside closed regions. Nested vector holes stay uncut. The wall allowance further insets the cutter from those vector boundaries.
-4. Add **3D finishing** with a ball nose. Each stepdown pass samples the upper surface and protects it across the entire cutter sweep. Smaller sampling distances and stepovers improve detail at the cost of more computation and program moves.
+4. Add **3D finishing** with a ball nose. Each stepdown pass samples the upper surface and protects it across the entire cutter sweep. Set a **Flat-surface scallop target** to reduce row spacing based on the cutter radius and the desired ridge height between passes. A zero target uses the tool’s stepover. The planner shows the resulting spacing. Steep or curved areas can leave different ridge heights. Smaller sampling distances and stepovers increase computation and program moves.
 5. In **Preview → 3D stock**, compare the machined stock to the target relief. Export roughing and finishing separately and run them in order.
 
 The importer accepts one model of up to 12,000 triangles and 2 MB. It uses the upper envelope of overlapping faces and omits vertical faces from the projection. The base height fills gaps outside the projected surface within the machining boundary. The three-axis paths leave material at tight corners and steep walls where the cutter cannot reach. Finishing uses depth passes with conservative interpolation, so it can leave a small residual surface between grid rows or along steep features. Holder clearance and tool stickout require machine-specific checks.

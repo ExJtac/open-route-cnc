@@ -211,6 +211,31 @@ test('sample relief displays a target and machined stock, then exports varying-Z
   expect(errors).toEqual([]);
 });
 
+test('a finishing scallop target tightens the shown spacing and persists into reviewed G-code', async ({ page }) => {
+  await page.goto('/');
+  await page.getByRole('button', { name: 'New', exact: true }).click();
+  await page.getByRole('button', { name: 'Sample relief' }).click();
+  await step(page, 'Toolpaths').click();
+  const finishing = page.getByRole('button', { name: '3D finishing Ready' });
+  await finishing.click();
+  await expect(page.getByText('Raster row spacing 0.5478 mm')).toBeVisible();
+  const target = page.getByLabel('Flat-surface scallop target (0 for tool stepover)');
+  await target.fill('0.014');
+  await target.press('Tab');
+  await expect(page.getByText('Raster row spacing 0.42 mm')).toBeVisible();
+  await page.reload();
+  await step(page, 'Toolpaths').click();
+  await finishing.click();
+  await expect(target).toHaveValue('0.014');
+  await step(page, 'Export').click();
+  await page.getByRole('button', { name: 'Review G-code' }).click();
+  await page.getByLabel('Toolpath file').selectOption('1');
+  const code = await page.getByLabel('Generated G-code').textContent();
+  const rows = [...new Set([...code.matchAll(/^G0 X([\d.]+) Y/gm)].map(match => Number(match[1])))].sort((a, b) => a - b);
+  expect(rows.length).toBeGreaterThan(100);
+  expect(Math.max(...rows.slice(1).map((x, index) => x - rows[index]))).toBeCloseTo(0.42, 4);
+});
+
 test('an imported STL creates a relief, can be machined without vectors, and survives an invalid replacement', async ({ page }) => {
   await page.goto('/');
   await page.getByRole('button', { name: 'New', exact: true }).click();
