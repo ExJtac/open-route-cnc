@@ -28,11 +28,11 @@ Save **.oroute** to keep a portable project that includes the drawing, stock, wo
 | Pocket | Flat-end-mill raster clearing with a boundary finish and island preservation. Cutter radius limits what can be cleared near narrow features and inside corners. |
 | Engrave and drill | Fixed-depth line engraving and peck drilling at selected vector bounding-box centers. |
 | V-carve | Automatic selection between medial paths for small convex outlines and bounded raster cuts for concave outlines or outlines with nested holes. |
-| 3D relief | Binary and ASCII STL top-surface projection, positioned XY and scaled relief depth, flat-end roughing, layered ball-nose finishing, stock and vector machining boundaries, and an isometric target view. |
+| 3D relief | Binary and ASCII STL top-surface projection, flat-end roughing, layered ball-nose finishing, stock and vector boundaries, and wrapped rotary output. |
 | Workholding | Rectangular keep-outs inside the stock, cutter-sweep checks for those regions, and clearance checks against their entered heights. |
 | Posts | Grbl 1.1, grblHAL, FluidNC, LinuxCNC, Mach3 Mill, MASSO G3, EdingCNC, and Centroid CNC12 Mill. Export individual toolpaths or combine consecutive toolpaths that use one tool. |
 
-Design dimensions are millimeters. Curves are tessellated for machining. Closed vectors retain their closure, and the cutter compensation engine works on a 0.001 mm integer grid. Stock preview samples the cutter path on a raster, so details smaller than a cell are approximate. Start depth below the stock top assumes the material above that plane has already been cleared. Machine control, rotary relief machining, undercuts, multi-sheet nesting, and full native Vectric project editing are outside this release.
+Design dimensions are millimeters. Curves are tessellated for machining. Closed vectors retain their closure, and the cutter compensation engine works on a 0.001 mm integer grid. Stock preview samples the cutter path on a raster, so details smaller than a cell are approximate. Start depth below the stock top assumes the material above that plane has already been cleared. Machine control, undercuts, multi-sheet nesting, and full native Vectric project editing are outside this release.
 
 Set **Ramp length** on a profile to descend along the tool centerline over that distance on each pass. The cut starts from the previous pass depth, observes the tool’s vertical feed limit, and finishes the full profile at the new depth. A ramp on a tabbed through-cut must fit before its first tab. Set the length to zero for a straight plunge.
 
@@ -66,11 +66,15 @@ Select the closed outlines in **Design → Vectors**, then choose **Nest parts**
 
 Contained vectors move with the part, and copies inherit the original vectors' toolpath assignments. Clamps, reliefs, and unselected work reserve space. The preview shows the proposed arrangement first. Apply it when all parts fit, then review the recalculated toolpaths. Nesting uses a single rectangular sheet and a bounded placement search.
 
-## Wrap engraving around a cylinder
+## Machine a rotary cylinder
 
 Open **New → Sample rotary** to inspect a complete job. To configure your own, use **Design → Job setup → Rotary setup**. Enter the blank diameter, allowed angular travel, and maximum A cutting rate. Set the usable X length between the fixtures and an appropriate radial cut limit.
 
 Draw or import unwrapped vectors. The horizontal coordinate runs along X and the vertical coordinate is distance from the seam around the blank. Assign the vectors to **Engrave** and use **Preview → Rotary view** to review the wrapped centerlines. This view plots cutter motion on a cylinder.
+
+Open **New → Sample rotary relief** for flat-end roughing and ball-nose finishing. For your own job, import an STL with the relief laid out flat. Its Y position maps to angle and its relief depth maps to radial Z below the crown. Choose a model, stock, or closed-vector machining boundary and keep the cutter between the fixtures and clear of the seam. Check the flat model in **Unwrapped target** and the posted motion in **Rotary view**.
+
+Rotary relief machining conservatively accounts for the reduced diameter at deeper cuts. This can leave material near steep details. It works on the upper surface of an unwrapped relief and fits within a single A-axis sector. Full-cylinder mesh unwrapping and seam-spanning cuts remain outside this release.
 
 Choose **LinuxCNC** or **Mach3 Mill** and configure a non-wrapping A axis about X in absolute degrees. Set G54 X0 at the configured axial start or center, Y0 on the cylinder centerline, Z0 at the crown, and A0 on the seam. Export replaces transverse motion with A. It uses G93 inverse-time feed while rotating and G94 for axial and plunge moves. Verify the direction, workholding, clearance, feed mode and travel on the controller before cutting. [LinuxCNC rotary feed](https://www.linuxcnc.org/docs/html/gcode/overview.html#_linear_and_rotary_axis), [Mach3 Mill manual](https://www.machsupport.com/ftp/Docs/Mach3Mill_1.84.pdf)
 

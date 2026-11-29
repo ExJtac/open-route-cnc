@@ -333,7 +333,7 @@ test('the rotary sample previews wrapped paths and exports a LinuxCNC A-axis pro
   page.on('pageerror', error => errors.push(error.message));
   await page.goto('/');
   await page.getByRole('button', { name: 'New', exact: true }).click();
-  await page.getByRole('button', { name: 'Sample rotary' }).click();
+  await page.getByRole('button', { name: 'Sample rotary', exact: true }).click();
   await expect(page.getByLabel('Project name')).toHaveValue('Rotary wave');
   await expect(page.getByLabel('Unwrapped length')).toHaveValue('188.496');
   await step(page, 'Preview').click();
@@ -348,6 +348,28 @@ test('the rotary sample previews wrapped paths and exports a LinuxCNC A-axis pro
   expect(code).toMatch(/G0 X12\.0000 A58\.50000/);
   expect(code).toMatch(/G93\nG1 X[\d.]+ A[\d.]+ Z-0\.5000 F[\d.]+/);
   expect(errors).toEqual([]);
+});
+
+test('rotary relief previews the wrapped cutter and exports separate LinuxCNC roughing and finishing', async ({ page }) => {
+  await page.goto('/');
+  await page.getByRole('button', { name: 'New', exact: true }).click();
+  await page.getByRole('button', { name: 'Sample rotary relief', exact: true }).click();
+  await expect(page.getByLabel('Project name')).toHaveValue('Rotary dune');
+  await step(page, 'Toolpaths').click();
+  await expect(page.getByRole('button', { name: '3D roughing Ready' })).toBeVisible();
+  await expect(page.getByRole('button', { name: '3D finishing Ready' })).toBeVisible();
+  await step(page, 'Preview').click();
+  await page.getByRole('button', { name: 'Unwrapped target' }).click();
+  await expect(page.getByLabel('Target relief surface')).toBeVisible();
+  await page.getByRole('button', { name: 'Rotary view' }).click();
+  await expect(page.getByLabel('Wrapped A-axis toolpaths')).toBeVisible();
+  await expect(page.locator('#preview-error')).toBeHidden();
+  await step(page, 'Export').click();
+  await page.getByRole('button', { name: 'Review G-code' }).click();
+  await page.getByLabel('Toolpath file').selectOption('1');
+  const code = await page.getByLabel('Generated G-code').textContent();
+  expect(code).toMatch(/G93\nG1 X\S+ A\S+ Z-\S+ F/);
+  expect(code).toMatch(/G94\nM5\nM2\n$/);
 });
 
 test('native CRV inspection shows the stored image and can transfer stock into a blank job', async ({ page }) => {

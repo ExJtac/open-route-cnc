@@ -1,10 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { makeOperation, newProject, rotaryDemoProject, shape, validateProject } from '../project.js';
+import { makeOperation, newProject, rotaryDemoProject, rotaryReliefDemoProject, shape, validateProject } from '../project.js';
 import { planJob } from '../cam.js';
 import { outputFiles } from '../post.js';
-import { pt } from '../geometry.js';
-import { workStock } from './setup.js';
+import { pt, rectangle } from '../geometry.js';
+import { prepareSurface } from '../relief/surface.js';
+import { prepareRotaryRelief } from './relief.js';
+import { rotaryTravel, workStock } from './setup.js';
 
 function testJob(post = 'linuxcnc') {
   const project = newProject();
@@ -83,4 +85,69 @@ test('the rotary sample and a pre-rotary project both load with the intended sto
   older.version = 2;
   delete older.rotary;
   assert.equal(validateProject(older).rotary, null);
+});
+
+test('rotary compensation protects a ridge missed by a planar sweep', () => {
+  const rotary = { diameter: 40 };
+  const model = { x: 10, y: 10, width: 20, aspect: 1, topDepth: 0, depth: 10,
+    facets: [[0.4, 0.66, 0.2, 0.6, 0.66, 0.2, 0.5, 0.68, 0.2]] };
+  const center = pt(20, 20), cutter = 2;
+  const phase = (23.2 - center.y) / 20;
+  const lateral = 12 * Math.sin(phase), height = 12 * Math.cos(phase) - 20;
+  const rotarySurface = prepareRotaryRelief(model, rotary, cutter), planar = prepareSurface(model);
+  assert.ok(lateral < cutter);
+  for (const ball of [false, true]) {
+    const tip = height - (ball ? cutter - Math.sqrt(cutter ** 2 - lateral ** 2) : 0);
+    assert.ok(planar.sweptHeight(center, center, cutter, ball, () => {}) < tip);
+    assert.ok(rotarySurface.sweptHeight(center, center, cutter, ball, () => {}) >= tip);
+  }
+});
+
+test('wrapped roughing and finishing preserve clearance and post variable radial depth', () => {
+  const project = rotaryReliefDemoProject();
+  const plan = planJob(project);
+  assert.deepEqual(plan.blockers, []);
+  assert.deepEqual(plan.operations.map(operation => operation.tool.kind), ['flat', 'ball']);
+  const [rough, finish] = plan.operations;
+  const deepest = item => Math.min(...item.moves.map(move => move.z));
+  assert.ok(deepest(finish) < deepest(rough));
+  for (const operation of plan.operations) {
+    assert.ok(operation.moves.every(move => move.y > 0 && move.y < rotaryTravel(project.rotary)));
+    assert.ok(operation.moves.every(move => move.type !== 'rapid' || move.z === project.stock.clearance));
+    assert.equal(operation.moves.at(-1).z, project.stock.clearance);
+  }
+  const [roughFile, finishFile] = outputFiles(plan);
+  assert.match(roughFile.name, /3d-roughing\.ngc$/);
+  assert.match(roughFile.text, /G0 X[\d.]+ A[\d.]+/);
+  const wrappedCuts = finishFile.text.match(/^G1 X\S+ A\S+ Z-\S+ F\S+$/gm);
+  assert.ok(wrappedCuts.length > 200);
+  assert.ok(new Set(wrappedCuts.map(line => line.match(/Z(-\S+)/)[1])).size > 20);
+  assert.match(finishFile.text, /G93\nG1 X[^\n]+ A[^\n]+ Z-/);
+  assert.match(finishFile.text, /G0 Z6\.0000\nG94\nM5\nM2\n$/);
+  project.machine.post = 'mach3';
+  project.rotary.direction = 'negative';
+  const mach = outputFiles(planJob(project))[1];
+  assert.match(mach.name, /\.tap$/);
+  assert.match(mach.text, /G1 X\S+ A-\S+ Z-\S+ F/);
+});
+
+test('rotary relief rejects seam, travel and core violations and protects vector boundaries', () => {
+  const project = rotaryReliefDemoProject();
+  project.relief.y = 2.5;
+  assert.match(planJob(project).blockers[0], /clearance from the seam/);
+  project.relief.y = 60;
+  assert.match(planJob(project).blockers[0], /exceeds configured A-axis travel/);
+  project.relief.y = 25;
+  project.stock.thickness = project.rotary.diameter / 2;
+  project.relief.depth = project.rotary.diameter / 2;
+  assert.match(planJob(project).blockers[0], /center of the blank/);
+  project.relief.depth = 5;
+  const outer = shape('Usable sector', rectangle(15, 26, 25, 32), true);
+  project.shapes = [outer];
+  project.operations = [makeOperation('rough3d', [outer.id], project)];
+  const plan = planJob(project);
+  assert.deepEqual(plan.blockers, []);
+  const [{ region, tool }] = plan.operations;
+  assert.ok(region.bottom - 26 > tool.diameter / 2);
+  assert.ok(58 - region.top > tool.diameter / 2);
 });

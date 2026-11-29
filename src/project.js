@@ -1,6 +1,6 @@
 import { arc, bounds, cleanPoints, MAX_VERTICES, pt, rectangle } from './geometry.js';
 import { MACHINE_TYPES } from './post.js';
-import { defaultRotary, circumference } from './rotary/setup.js';
+import { defaultRotary, circumference, rotaryTravel } from './rotary/setup.js';
 import { sampleRelief, validateFacets } from './relief/model.js';
 
 export const FORMAT = 'open-route-project';
@@ -97,6 +97,16 @@ export function rotaryDemoProject() {
   project.shapes = Array.from({ length: 4 }, (_, k) => shape(`Wave ${k + 1}`,
     Array.from({ length: 91 }, (_, i) => pt(12 + 120 * i / 90, wrap * ((k + 0.65) / 4) + 13 * Math.sin(i / 90 * Math.PI * 3))), false));
   project.operations = [{ ...makeOperation('engrave', project.shapes.map(v => v.id), project), name: 'Wrap the wave', toolId: 'v-60' }];
+  return project;
+}
+
+export function rotaryReliefDemoProject() {
+  const project = reliefDemoProject();
+  project.name = 'Rotary dune';
+  project.stock.material = 'Round hardwood blank';
+  project.machine.post = 'linuxcnc';
+  project.rotary = { ...defaultRotary, maxAngle: 160 };
+  project.relief.y = (rotaryTravel(project.rotary) - project.relief.width * project.relief.aspect) / 2;
   return project;
 }
 

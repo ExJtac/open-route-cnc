@@ -9,24 +9,26 @@ export function reliefDepth(model, operation) {
   return model.topDepth + model.depth - (operation.kind === 'rough3d' ? operation.allowance : 0) - SURFACE_MARGIN;
 }
 
-export function reliefRegion(model, operation, stock, tool, targets) {
+export function reliefRegion(model, operation, stock, tool, targets, yScale = 1) {
   if (operation.boundary === 'vectors') {
     if (!targets.length || targets.some(item => !item.closed)) throw new Error('Assign closed vectors to use a vector boundary.');
-    const rings = nestedRings(targets);
+    const projected = yScale === 1 ? targets : targets.map(item => ({ ...item, points: item.points.map(p => pt(p.x, p.y * yScale)) }));
+    const rings = nestedRings(projected);
     const inset = tool.diameter / 2 + operation.boundaryAllowance + 0.004;
     const polygons = rings.filter(ring => ring.level % 2 === 0).flatMap(ring => {
       const holes = rings.filter(other => other.parent === ring).map(hole => ({ points: hole.points, hole: true }));
       // Square joins stay outside the cutter-radius circle at protected corners.
       const result = offsetPolygons([{ points: ring.points }, ...holes], -inset, { join: 'square' });
       if (!result.length) throw new Error(`The tool and wall allowance do not fit inside ${ring.name}.`);
-      return result;
+      return yScale === 1 ? result : result.map(points => points.map(p => pt(p.x, p.y / yScale)));
     });
     return { ...bounds(polygons.flat()), polygons };
   }
   if (operation.boundary === 'stock') {
     const inset = tool.diameter / 2 + 0.004;
-    if (stock.width <= 2 * inset || stock.height <= 2 * inset) throw new Error('The tool does not fit within the stock.');
-    return { ...bounds([pt(inset, inset), pt(stock.width - inset, stock.height - inset)]), polygons: null };
+    const across = inset / yScale;
+    if (stock.width <= 2 * inset || stock.height <= 2 * across) throw new Error('The tool does not fit within the stock.');
+    return { ...bounds([pt(inset, across), pt(stock.width - inset, stock.height - across)]), polygons: null };
   }
   const m = operation.margin;
   return { ...bounds([pt(model.left - m, model.bottom - m), pt(model.right + m, model.top + m)]), polygons: null };

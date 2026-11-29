@@ -1,6 +1,7 @@
 import { bounds, dist, edges, EPS, mix, nestedRings, offsetPolygons, pt, scanlineSpans, segmentHitsBox } from './geometry.js';
 import { rotaryPostSupported } from './post.js';
-import { angleAt, workStock } from './rotary/setup.js';
+import { angleAt, rotaryTravel, workStock } from './rotary/setup.js';
+import { prepareRotaryRelief } from './rotary/relief.js';
 import { planVCarve } from './vcarve.js';
 import { variableRasterStrokes } from './raster.js';
 import { usesRelief, validateProject } from './project.js';
@@ -122,9 +123,9 @@ function operationPlan(project, operation) {
   requireCondition(relief ? project.relief : targets.length, relief ? 'Import an STL relief in Design before planning this operation.' : 'Select at least one vector for this operation.');
   const maxDepth = relief ? reliefDepth(project.relief, operation) : startDepth + depth;
   if (rotary) {
-    requireCondition(kind === 'engrave', 'Rotary jobs currently support centerline engraving. Disable the other operations before export.');
+    requireCondition(kind === 'engrave' || relief, 'Rotary jobs support centerline engraving and 3D relief toolpaths. Disable the other operations before export.');
     requireCondition(maxDepth < rotary.diameter / 2, 'The rotary cut reaches the center of the blank. Reduce the cut depth.');
-    requireCondition(targets.every(target => target.points.every(point =>
+    requireCondition(relief || targets.every(target => target.points.every(point =>
       point.y >= -EPS && Math.abs(angleAt(point.y, rotary)) <= rotary.maxAngle + EPS)),
       'A vector exceeds configured A-axis travel. Keep vectors between the seam and the angular travel limit.');
   }
@@ -220,11 +221,16 @@ function operationPlan(project, operation) {
 
   const passes = kind === 'vcarve' ? [] : depths(relief ? maxDepth : depth, tool.stepdown);
   if (relief) {
-    const surface = prepareSurface(project.relief);
-    region = reliefRegion(surface.bounds, operation, stock, tool, targets);
-    requireCondition(region.left - radius >= MARGIN && region.bottom - radius >= MARGIN &&
-      region.right + radius <= stock.width - MARGIN && region.top + radius <= stock.height - MARGIN,
-      'The relief boundary, margin and cutter do not fit the stock. Reposition or scale the model, or reduce the margin.');
+    const surface = rotary ? prepareRotaryRelief(project.relief, rotary, radius) : prepareSurface(project.relief);
+    const travel = rotary ? rotaryTravel(rotary) : stock.height;
+    const across = (radius + MARGIN) / (surface.yScale ?? 1);
+    if (rotary) requireCondition(surface.bounds.bottom >= 0 && surface.bounds.top <= travel,
+      'The relief exceeds configured A-axis travel. Move or scale it to fit within the usable wrap.');
+    region = reliefRegion(surface.bounds, operation, { ...stock, height: travel }, tool, targets, surface.yScale);
+    requireCondition(region.left - radius >= MARGIN && region.right + radius <= stock.width - MARGIN &&
+      region.bottom >= across && region.top <= travel - across,
+      rotary ? 'The relief and cutter must fit between the fixtures and leave clearance from the seam and A-axis travel limit.' :
+        'The relief boundary, margin and cutter do not fit the stock. Reposition or scale the model, or reduce the margin.');
     const raster = reliefRaster(region, operation, tool);
     rasterSpacing = raster.spacing;
     for (const stroke of reliefStrokes(surface, region, operation, tool, passes, MAX_MOVES, raster)) traceSurface(stroke);
@@ -285,7 +291,7 @@ export function planJob(source) {
   const notes = [];
   const operations = [];
   if (stock.width > machine.width || (!rotary && stock.height > machine.height)) blockers.push(rotary ? 'Stock exceeds the configured axial work envelope.' : 'Stock exceeds the configured XY work envelope.');
-  if (rotary && !rotaryPostSupported(machine.post)) blockers.push('Choose the LinuxCNC or Mach3 Mill post for A-axis rotary engraving.');
+  if (rotary && !rotaryPostSupported(machine.post)) blockers.push('Choose the LinuxCNC or Mach3 Mill post for A-axis rotary machining.');
   if (rotary && clamps.length) blockers.push('Remove planar keep-outs from this rotary job and set the usable axial stock length between the fixtures.');
   if (rotary) notes.push('Rotary output uses a non-wrapping A axis about X. Set G54 Y0 on the cylinder centerline, Z0 at the crown, and A0 at the seam.');
   if (stock.clearance > machine.clearance) blockers.push('Clearance height is above the configured positive Z travel.');

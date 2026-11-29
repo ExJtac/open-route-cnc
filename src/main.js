@@ -3,13 +3,13 @@ import '@fontsource-variable/space-grotesk';
 import './style.css';
 import morphdom from 'morphdom';
 import { bounds, dist, pathData, pt, rectangle, round } from './geometry.js';
-import { demoProject, drawingShape, encodeProject, id, makeOperation, newProject, OPERATIONS, reliefDemoProject, rotaryDemoProject, shape, usesRelief, validateProject } from './project.js';
+import { demoProject, drawingShape, encodeProject, id, makeOperation, newProject, OPERATIONS, reliefDemoProject, rotaryDemoProject, rotaryReliefDemoProject, shape, usesRelief, validateProject } from './project.js';
 import { planJob } from './cam.js';
 import { canCombineToolpaths, outputFiles } from './post.js';
 import { nestProject } from './nesting/layout.js';
 import { MAX_CFB_BYTES } from './crv/compound.js';
 import { inspectCrv } from './crv/inspect.js';
-import { angleAt, defaultRotary, workStock } from './rotary/setup.js';
+import { angleAt, defaultRotary, rotaryTravel, workStock } from './rotary/setup.js';
 import { drawRotary } from './rotary/preview.js';
 import { importStl, modelBounds } from './relief/model.js';
 import { exportSvg, importFile, MAX_FILE_BYTES } from './exchange.js';
@@ -111,7 +111,7 @@ function replace(project, { fit = false } = {}) {
   if (!project.operations.some(o => o.id === state.operationId)) state.operationId = project.operations[0]?.id ?? null;
   state.fraction = 1;
   if ((!project.relief && state.view === 'model') || (!project.rotary && state.view === 'rotary') ||
-      (project.rotary && (state.view === 'stock' || state.view === 'model'))) state.view = 'paths';
+      (project.rotary && state.view === 'stock')) state.view = 'paths';
   if (fit) fitCamera();
   updatePlan();
   persist();
@@ -223,6 +223,7 @@ function action(command, event) {
     case 'blank-project': changeProject(newProject()); return;
     case 'demo-project': changeProject(demoProject()); return;
     case 'rotary-demo-project': changeProject(rotaryDemoProject()); return;
+    case 'rotary-relief-demo-project': changeProject(rotaryReliefDemoProject()); return;
     case 'rotary-setup': openDialog('rotary', { item: project.rotary ?? { ...defaultRotary } }); return;
     case 'disable-rotary': update({ ...project, rotary: null }, { fit: true }); closeDialog(); return;
     case 'relief-demo-project': changeProject(reliefDemoProject()); return;
@@ -506,7 +507,8 @@ filePicker.addEventListener('change', async () => {
     }
     if (/\.stl$/i.test(file.name)) {
       const buffer = await file.arrayBuffer();
-      const relief = importStl(buffer, file.name, workStock(state.project));
+      const { rotary, stock } = state.project;
+      const relief = importStl(buffer, file.name, rotary ? { ...stock, height: rotaryTravel(rotary) } : stock);
       const next = validateProject({ ...state.project, relief });
       state.page = 'design';
       state.designTab = 'relief';

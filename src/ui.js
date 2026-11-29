@@ -73,8 +73,8 @@ export function shell(state) {
               `<div class="tool-group"><span class="toolbar-label">${icon(page === 'preview' ? 'eye' : 'waypoints')} ${page === 'preview' ? 'Preview mode' : 'Toolpath view'}</span>
               ${page === 'preview' ? button('view:paths', 'Toolpaths', '', state.view === 'paths' ? 'mode-active' : 'subtle', `aria-pressed="${state.view === 'paths'}"`) +
                 (project.rotary ? button('view:rotary', 'Rotary view', '', state.view === 'rotary' ? 'mode-active' : 'subtle', `aria-pressed="${state.view === 'rotary'}"`) :
-                  button('view:stock', '3D stock', '', state.view === 'stock' ? 'mode-active' : 'subtle', `aria-pressed="${state.view === 'stock'}"`) +
-                  (project.relief ? button('view:model', 'Target relief', '', state.view === 'model' ? 'mode-active' : 'subtle', `aria-pressed="${state.view === 'model'}"`) : '')) : ''}</div>`}
+                  button('view:stock', '3D stock', '', state.view === 'stock' ? 'mode-active' : 'subtle', `aria-pressed="${state.view === 'stock'}"`)) +
+                (project.relief ? button('view:model', project.rotary ? 'Unwrapped target' : 'Target relief', '', state.view === 'model' ? 'mode-active' : 'subtle', `aria-pressed="${state.view === 'model'}"`) : '') : ''}</div>`}
             <div class="tool-group zoom-tools">${compactIcon('zoom-out', 'Zoom out', 'minus')}
               <span id="zoom-display">100%</span>${compactIcon('zoom-in', 'Zoom in', 'plus')}${compactIcon('fit', 'Fit stock and vectors', 'maximize')}</div>
           </div>
@@ -391,7 +391,8 @@ export function dialogBody(kind, state, data = {}) {
         ${num('Width', p + 'width', c.width)}${num('Length', p + 'height', c.height)}${num('Height above stock', p + 'z', c.z)}</div>` };
   }
   if (kind === 'operation') {
-    const choices = Object.entries(OPERATIONS).filter(([key]) => !project.rotary || key === 'engrave').filter(([key]) => usesRelief(key) ? project.relief : project.shapes.length);
+    const choices = Object.entries(OPERATIONS).filter(([key]) => usesRelief(key) ? project.relief :
+      project.shapes.length && (!project.rotary || key === 'engrave'));
     const note = project.shapes.length && !data.count ? '<p class="modal-note">Select and assign vectors for a 2D toolpath. A 3D toolpath uses the imported relief.</p>' : '';
     return { title: 'Add a toolpath', description: 'Choose a cutting strategy for your vectors or relief.',
       body: `${note}<div class="strategy-list">${choices.map(([key, o]) =>
@@ -400,7 +401,8 @@ export function dialogBody(kind, state, data = {}) {
   if (kind === 'new') return { title: 'Start a project', description: 'Starting a new job replaces the active draft. Use Save project to make a portable copy.',
     body: `<div class="fields grid2">${button('blank-project', 'Blank job', 'plus', 'primary wide')}${button('demo-project', 'Sample tray', 'layers', 'outline wide')}
       ${button('relief-demo-project', 'Sample relief', 'box', 'outline wide')}
-      ${button('rotary-demo-project', 'Sample rotary', 'axis-3d', 'outline wide')}</div>` };
+      ${button('rotary-demo-project', 'Sample rotary', 'axis-3d', 'outline wide')}
+      ${button('rotary-relief-demo-project', 'Sample rotary relief', 'axis-3d', 'outline wide')}</div>` };
   if (kind === 'review') {
     const selected = data.files[data.fileIndex];
     const layouts = [['separate', 'One file per toolpath'], ['combined', 'Combine adjacent toolpaths with the same tool']];
