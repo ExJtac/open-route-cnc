@@ -285,3 +285,9 @@ kbd { border: 1px solid #ccdcd4; background: #fafdfe; padding: 1px 3px; border-r
 .nesting-preview rect { fill: #f9fcfa; stroke: #a1b7af; }
 .nesting-preview path { fill: none; stroke-width: 1.35; vector-effect: non-scaling-stroke; }
 .nesting-result { color: #36534a; font-size: 12px; margin-top: 7px; }
+
+.crv-preview { display: block; margin: 0 auto 14px; max-width: 100%; max-height: 280px; border-radius: 8px; object-fit: contain; }
+.crv-dimensions { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 7px; margin: 9px 0 14px; }
+.crv-dimensions > div { padding: 8px; background: #edf5f0; border-radius: 7px; }
+.crv-dimensions span, .crv-dimensions strong { display: block; font-size: 11px; }
+.crv-dimensions span { color: #527068; }

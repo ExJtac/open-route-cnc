@@ -266,3 +266,23 @@ test('the rotary sample previews wrapped paths and exports a LinuxCNC A-axis pro
   expect(code).toMatch(/G93\nG1 X[\d.]+ A[\d.]+ Z-0\.5000 F[\d.]+/);
   expect(errors).toEqual([]);
 });
+
+test('native CRV inspection shows the stored image and can transfer stock into a blank job', async ({ page }) => {
+  const { fixtureCrv } = await import('./crv/fixture.js');
+  await page.goto('/');
+  const picker = page.locator('#file-picker');
+  await picker.setInputFiles({ name: 'Fixture.crv', mimeType: 'application/octet-stream', buffer: fixtureCrv() });
+  const modal = page.getByRole('dialog', { name: 'Vectric project inspection' });
+  await expect(modal).toBeVisible();
+  await expect(modal.getByRole('img', { name: 'Embedded Vectric drawing preview' })).toBeVisible();
+  await expect(modal.locator('img')).toHaveJSProperty('naturalWidth', 1);
+  await expect(modal.getByText('230 mm', { exact: true })).toBeVisible();
+  await expect(page.getByLabel('Project name')).toHaveValue('Contour tray');
+  await modal.getByRole('button', { name: 'Start job with this stock' }).click();
+  await expect(page.getByLabel('Project name')).toHaveValue('Fixture');
+  await expect(page.getByLabel('Width (X)', { exact: true })).toHaveValue('230');
+  await expect(stage(page).locator('[data-vector]')).toHaveCount(0);
+  await picker.setInputFiles({ name: 'Broken.crv', mimeType: 'application/octet-stream', buffer: Buffer.from('broken') });
+  await expect(page.getByRole('status')).toContainText('Choose a Vectric .crv file');
+  await expect(page.getByLabel('Project name')).toHaveValue('Fixture');
+});

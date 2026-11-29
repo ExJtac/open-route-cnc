@@ -30,7 +30,7 @@ Save **.oroute** to keep a portable project that includes the drawing, stock, wo
 | Workholding | Rectangular keep-outs inside the stock, cutter-sweep checks for those regions, and clearance checks against their entered heights. |
 | Posts | Grbl 1.1, grblHAL, FluidNC, LinuxCNC, Mach3 Mill, and MASSO G3. Each operation gets a separate file for standard three-axis milling. |
 
-Design dimensions are millimeters. Curves are tessellated for machining. Closed vectors retain their closure, and the cutter compensation engine works on a 0.001 mm integer grid. Stock preview samples the cutter path on a raster, so details smaller than a cell are approximate. Start depth below the stock top assumes the material above that plane has already been cleared. Machine control, rotary relief machining, undercuts, multi-sheet nesting, and Vectric project compatibility are outside this release.
+Design dimensions are millimeters. Curves are tessellated for machining. Closed vectors retain their closure, and the cutter compensation engine works on a 0.001 mm integer grid. Stock preview samples the cutter path on a raster, so details smaller than a cell are approximate. Start depth below the stock top assumes the material above that plane has already been cleared. Machine control, rotary relief machining, undercuts, multi-sheet nesting, and full native Vectric project editing are outside this release.
 
 ## Machine a 3D relief
 
@@ -47,6 +47,12 @@ The importer accepts one model of up to 12,000 triangles and 2 MB. It uses the u
 Import lettering converted to closed SVG paths and select the outer outlines and any inner counters together. The **Automatic** V-carve strategy uses medial paths for separate convex outlines up to 48 vertices when the complete relief fits the chosen bit and depth. It uses raster paths for other valid outlines, including concave shapes and nested holes.
 
 Use **Raster (complex)** to apply a maximum depth to wide regions and preserve holes even when the outline cannot fit the full V profile. The depth is limited by the entered maximum and tool diameter. Sampling distance and tool stepover determine how closely the raster approaches corners and flat areas. Overlapping, touching, or self-crossing outlines need cleanup before carving.
+
+## Inspect a native Vectric project
+
+Choose a **.crv** file up to 16 MB from **Open**. OpenRoute reads the native compound document locally and shows the application version, embedded drawing preview, and stock dimensions for verified V12.0 material records. Choose **Start job with this stock** to make a blank OpenRoute project from those dimensions. Editable geometry and stored toolpaths remain in the source file. Export SVG or DXF from Vectric to transfer geometry, then regenerate toolpaths in OpenRoute.
+
+Read-only inspection was checked against Vectric's public [V-carved sign](https://www.vectric.com/vectric-community/free-projects/free-trial-projects/create-a-v-carved-sign/), [simple sign](https://www.vectric.com/vectric-community/free-projects/free-trial-projects/create-a-simple-sign-it/), and [profile toolpath](https://www.vectric.com/vectric-community/free-projects/free-trial-projects/import-vectors-and-create-profile-toolpaths/) samples. They cover both inch and metric stock. The shipped drawing preview is shown as a raster image.
 
 ## Nest parts on a sheet
 

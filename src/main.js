@@ -7,6 +7,8 @@ import { demoProject, drawingShape, encodeProject, id, makeOperation, newProject
 import { planJob } from './cam.js';
 import { outputFiles } from './post.js';
 import { nestProject } from './nesting/layout.js';
+import { MAX_CFB_BYTES } from './crv/compound.js';
+import { inspectCrv } from './crv/inspect.js';
 import { angleAt, defaultRotary, workStock } from './rotary/setup.js';
 import { drawRotary } from './rotary/preview.js';
 import { importStl, modelBounds } from './relief/model.js';
@@ -139,14 +141,21 @@ function download(name, value, type) {
 const filename = () => state.project.name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'openroute-job';
 
 function openDialog(kind, data = {}) {
+  clearModal();
   state.modal = { kind, data };
   renderDialog();
   if (!dialog.open) dialog.showModal();
 }
 
+function clearModal() {
+  const url = state.modal?.data.previewUrl;
+  if (url) URL.revokeObjectURL(url);
+  state.modal = null;
+}
+
 function closeDialog() {
   if (dialog.open) dialog.close();
-  state.modal = null;
+  clearModal();
 }
 
 function renderDialog() {
@@ -160,7 +169,7 @@ function renderDialog() {
 }
 
 dialog.addEventListener('close', () => {
-  if (!dialog.open) state.modal = null;
+  if (!dialog.open) clearModal();
 });
 
 function editableProject() {
@@ -224,6 +233,17 @@ function action(command, event) {
       state.mode = 'select';
       render();
       return;
+    case 'crv-stock': {
+      const { material, filename } = state.modal.data;
+      if (!material) return;
+      const blank = newProject();
+      blank.name = filename.replace(/\.crv$/i, '').replace(/[\x00-\x1f]/g, ' ').trim().slice(0, 100) || 'Vectric stock';
+      const { width, height, thickness } = material;
+      blank.stock = { ...blank.stock, width, height, thickness };
+      changeProject(blank);
+      message('Started a blank job with the Vectric stock dimensions.');
+      return;
+    }
     case 'confirm-open-project': changeProject(state.modal.data.project); message('Project opened.'); return;
     case 'close-dialog': closeDialog(); return;
     case 'settings': openDialog('settings'); return;
@@ -455,6 +475,13 @@ filePicker.addEventListener('change', async () => {
   filePicker.value = '';
   if (!file) return;
   try {
+    if (/\.crv$/i.test(file.name)) {
+      if (file.size > MAX_CFB_BYTES) throw new Error('Choose a .crv project smaller than 16 MB.');
+      const { preview, ...details } = inspectCrv(await file.arrayBuffer());
+      const previewUrl = preview ? URL.createObjectURL(new Blob([preview], { type: 'image/gif' })) : null;
+      openDialog('crv', { ...details, previewUrl, filename: file.name });
+      return;
+    }
     const isProject = /\.(oroute|json)$/i.test(file.name);
     if (file.size > (isProject ? MAX_FILE_BYTES * 2 : MAX_FILE_BYTES)) {
       throw new Error(isProject ? 'Choose a project file smaller than 4 MB.' : 'Choose a drawing or STL smaller than 2 MB.');

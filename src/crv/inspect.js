@@ -1,0 +1,58 @@
+import { readCompound } from './compound.js';
+
+function readIdentity(bytes) {
+  if (!bytes || bytes.length < 12 || bytes[0] !== 1 || bytes[1] || bytes[2] || bytes[3]) {
+    throw new Error('The Vectric project version stream is missing or unsupported.');
+  }
+  const unicode = new TextDecoder('utf-16le', { fatal: true });
+  let offset = 4;
+  const string = () => {
+    if (bytes[offset] !== 255 || bytes[offset + 1] !== 254 || bytes[offset + 2] !== 255) {
+      throw new Error('Unsupported Vectric project identity encoding.');
+    }
+    const count = bytes[offset + 3];
+    offset += 4;
+    if (!count || count > 100 || offset + count * 2 > bytes.length) throw new Error('Invalid Vectric project identity.');
+    const value = unicode.decode(bytes.subarray(offset, offset + count * 2)).trim();
+    offset += count * 2;
+    return value;
+  };
+  const product = string(), version = string();
+  if (!/^(VCarve(?: Desktop| Pro)?|Cut2D(?: Desktop| Pro)?)$/i.test(product) || !/^\d{1,3}\.\d{1,8}$/.test(version)) {
+    throw new Error('This compound document is not a supported VCarve or Cut2D project.');
+  }
+  return { product, version };
+}
+
+function readMaterial(bytes, version) {
+  // Confirmed against V12.0 inch and millimeter publisher projects. Geometry,
+  // Z datum, sheet transforms and stored toolpaths are separate records.
+  if (!version.startsWith('12.0') || !bytes || bytes.length < 78) return null;
+  const layout = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  if (layout.getUint32(0, true) !== 8 || bytes[4] > 1 || bytes[5] !== 1) return null;
+  if (layout.getFloat64(6, true) !== 0 || layout.getFloat64(14, true) !== 0 || layout.getUint32(70, true) !== 2) return null;
+  const sourceUnits = bytes[4] ? 'mm' : 'in';
+  const scale = bytes[4] ? 1 : 25.4;
+  const width = layout.getFloat64(30, true) * scale, height = layout.getFloat64(38, true) * scale;
+  const thickness = -layout.getFloat64(22, true) * scale;
+  if (![width, height].every(n => n >= 1 && n <= 10000) || !(thickness >= 0.1 && thickness <= 500)) return null;
+  return { width, height, thickness, sourceUnits };
+}
+
+function readPreview(bytes) {
+  if (!bytes || bytes.length < 14) return null;
+  const signature = String.fromCharCode(...bytes.subarray(0, 6));
+  const w = bytes[6] | (bytes[7] << 8), h = bytes[8] | (bytes[9] << 8);
+  if (!['GIF87a', 'GIF89a'].includes(signature) || w < 1 || h < 1 || w > 2048 || h > 2048 ||
+    bytes.at(-1) !== 0x3b) return null;
+  return bytes;
+}
+
+export function inspectCrv(buffer) {
+  const compound = readCompound(buffer);
+  const identity = readIdentity(compound.read('VersionData/Version', 2048));
+  const material = readMaterial(compound.read('VectorData/MaterialSize', 8192), identity.version);
+  const preview = readPreview(compound.read('PreviewData/Preview2D_GIF', 512 * 1024));
+  return { ...identity, material, preview, hasVectors: compound.paths.includes('VectorData/2dDataV2'),
+    hasStoredToolpaths: compound.paths.includes('Toolpaths/ToolpathData') };
+}

@@ -308,6 +308,19 @@ export function scene(state, pathsMarkup, rapidMarkup, draftMarkup) {
 
 export function dialogBody(kind, state, data = {}) {
   const { project } = state;
+  if (kind === 'crv') {
+    const { material, filename, product, version, previewUrl, hasVectors, hasStoredToolpaths } = data;
+    return { title: 'Vectric project inspection', description: `${filename} · ${product} ${version}`,
+      body: `${previewUrl ? `<img class="crv-preview" src="${h(previewUrl)}" alt="Embedded Vectric drawing preview">` : '<p class="dialog-description">This project has no supported embedded preview.</p>'}
+        ${material ? `<div class="crv-dimensions" aria-label="Source stock dimensions">
+          <div><span>Width</span><strong>${round(material.width)} mm</strong></div>
+          <div><span>Length</span><strong>${round(material.height)} mm</strong></div>
+          <div><span>Thickness</span><strong>${round(material.thickness)} mm</strong></div>
+        </div>` : '<p class="dialog-description">The source material record is outside the verified stock layouts.</p>'}
+        <p class="dialog-description">${hasVectors ? 'A vector stream is present. ' : ''}${hasStoredToolpaths ? 'A saved toolpath stream is present. ' : ''}This importer transfers stock dimensions. Export SVG or DXF from Vectric to bring editable vectors into the job.</p>
+        <div class="dialog-footer">${button('close-dialog', 'Close', '', 'outline')}
+        ${button('crv-stock', 'Start job with this stock', 'layers', 'primary', material ? '' : 'disabled')}</div>` };
+  }
   if (kind === 'nesting') {
     const { layout, options } = data;
     const { width, height } = project.stock;
