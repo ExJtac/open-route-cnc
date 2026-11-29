@@ -294,7 +294,7 @@ function action(command, event) {
     }
     case 'select-assigned': state.selected = operation.shapeIds.slice(); render(); return;
     case 'assign':
-      if (usesRelief(operation.kind)) return;
+      if (usesRelief(operation.kind) && operation.boundary !== 'vectors') return;
       update({ ...project, operations: project.operations.map(o => o.id === operation.id ? { ...o, shapeIds: state.selected.slice() } : o) });
       return;
     case 'delete-operation':
@@ -380,7 +380,11 @@ document.addEventListener('change', event => {
     if (group === 'name') project.name = value;
     else if (group === 'stock') project.stock[key] = value;
     else if (group === 'relief') project.relief = { ...project.relief, [key]: value };
-    else if (group === 'operation') project.operations.find(o => o.id === state.operationId)[key] = value;
+    else if (group === 'operation') {
+      const active = project.operations.find(o => o.id === state.operationId);
+      active[key] = value;
+      if (key === 'boundary' && value === 'vectors' && !active.shapeIds.length) active.shapeIds = state.selected.slice();
+    }
     else if (group === 'shape') {
       const item = project.shapes.find(s => s.id === state.selected[0]);
       if (key === 'name') item.name = value;

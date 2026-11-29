@@ -148,14 +148,15 @@ export function nestedRings(paths) {
   return rings.sort((a, b) => b.level - a.level);
 }
 
-export function offsetPolygons(rings, amount) {
+export function offsetPolygons(rings, amount, { join = 'round' } = {}) {
   const paths = rings.map(({ points, hole = false }) => {
     const path = points.map(({ x, y }) => ({ X: Math.round(x * SCALE), Y: Math.round(y * SCALE) }));
     if (ClipperLib.Clipper.Orientation(path) === hole) path.reverse();
     return path;
   });
   const offset = new ClipperLib.ClipperOffset(2, CURVE_TOLERANCE * SCALE);
-  offset.AddPaths(paths, ClipperLib.JoinType.jtRound, ClipperLib.EndType.etClosedPolygon);
+  const joinType = join === 'square' ? ClipperLib.JoinType.jtSquare : ClipperLib.JoinType.jtRound;
+  offset.AddPaths(paths, joinType, ClipperLib.EndType.etClosedPolygon);
   const result = new ClipperLib.Paths();
   offset.Execute(result, Math.round(amount * SCALE));
   return result.map(path => path.map(({ X, Y }) => pt(X / SCALE, Y / SCALE)));

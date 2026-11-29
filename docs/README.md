@@ -26,7 +26,7 @@ Save **.oroute** to keep a portable project that includes the drawing, stock, wo
 | Pocket | Flat-end-mill raster clearing with a boundary finish and island preservation. Cutter radius limits what can be cleared near narrow features and inside corners. |
 | Engrave and drill | Fixed-depth line engraving and peck drilling at selected vector bounding-box centers. |
 | V-carve | Automatic selection between medial paths for small convex outlines and bounded raster cuts for concave outlines or outlines with nested holes. |
-| 3D relief | Binary and ASCII STL top-surface projection, positioned XY and scaled relief depth, flat-end roughing, layered ball-nose finishing, and an isometric target view. |
+| 3D relief | Binary and ASCII STL top-surface projection, positioned XY and scaled relief depth, flat-end roughing, layered ball-nose finishing, stock and vector machining boundaries, and an isometric target view. |
 | Workholding | Rectangular keep-outs inside the stock, cutter-sweep checks for those regions, and clearance checks against their entered heights. |
 | Posts | Grbl 1.1, grblHAL, FluidNC, LinuxCNC, Mach3 Mill, and MASSO G3. Each operation gets a separate file for standard three-axis milling. |
 
@@ -36,7 +36,7 @@ Design dimensions are millimeters. Curves are tessellated for machining. Closed 
 
 1. In **Design → 3D relief**, import an STL. Orient the model so the side to machine faces positive Z. The importer treats STL coordinates as millimeters, centers the model on the stock, and scales it down to fit when needed.
 2. Set the left and bottom positions, width, relief depth, and distance from the stock top to the top of the relief. The **Target relief** view shows the highest surface at each XY location.
-3. In **Toolpaths**, add **3D roughing** with a flat end mill. Set the raster direction, boundary margin, sampling distance, and stock to leave for finishing. The boundary margin extends the raster beyond the model footprint. Check that cutter and margin fit inside the stock.
+3. In **Toolpaths**, add **3D roughing** with a flat end mill. Set the raster direction, boundary margin, sampling distance, and stock to leave for finishing. Choose **Model bounds** to extend the raster beyond the relief footprint, **Stock bounds** to machine across the stock, or **Selected vectors** to keep the cutter inside closed regions. Nested vector holes stay uncut. The wall allowance further insets the cutter from those vector boundaries.
 4. Add **3D finishing** with a ball nose. Each stepdown pass samples the upper surface and protects it across the entire cutter sweep. Smaller sampling distances and stepovers improve detail at the cost of more computation and program moves.
 5. In **Preview → 3D stock**, compare the machined stock to the target relief. Export roughing and finishing separately and run them in order.
 

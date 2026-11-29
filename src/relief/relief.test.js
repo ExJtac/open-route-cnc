@@ -1,8 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { planJob } from '../cam.js';
-import { newProject, reliefDemoProject, encodeProject, validateProject } from '../project.js';
+import { makeOperation, newProject, reliefDemoProject, encodeProject, shape, validateProject } from '../project.js';
 import { outputFiles } from '../post.js';
+import { pt, rectangle } from '../geometry.js';
 import { importStl } from './model.js';
 import { prepareSurface, SURFACE_MARGIN } from './surface.js';
 
@@ -124,4 +125,50 @@ test('legacy version 1 projects load without a relief and retain 2D operations',
   assert.equal(result.version, 2);
   assert.equal(result.relief, null);
   assert.equal(result.machine.mach3Dwell, 's');
+});
+
+test('selected 3D machining boundaries constrain the cutter in both directions and preserve holes', () => {
+  const project = newProject();
+  project.stock = { ...project.stock, width: 40, height: 38 };
+  project.relief = rampModel();
+  const outer = shape('Machining window', rectangle(12, 12, 16, 16), true);
+  const hole = shape('Untouched area', rectangle(17, 17, 4, 5), true);
+  project.shapes = [outer, hole];
+  const finish = makeOperation('finish3d', [outer.id, hole.id], project);
+  finish.boundaryAllowance = 0.2;
+  project.operations = [finish];
+  assert.equal(finish.boundary, 'vectors');
+  const tool = project.tools.find(t => t.id === finish.toolId);
+  const clearance = tool.diameter / 2 + finish.boundaryAllowance;
+  for (const axis of ['x', 'y']) {
+    finish.rasterAxis = axis;
+    const plan = planJob(project);
+    assert.deepEqual(plan.blockers, []);
+    assert.ok(plan.operations[0].region.polygons.length > 1);
+    const { moves } = plan.operations[0];
+    for (let i = 1; i < moves.length; i++) {
+      const m = moves[i], prev = moves[i - 1];
+      if (m.type !== 'cut') continue;
+      for (const t of [0, 0.25, 0.5, 0.75, 1]) {
+        const x = prev.x + (m.x - prev.x) * t;
+        const y = prev.y + (m.y - prev.y) * t;
+        assert.ok(Math.min(x - 12, 28 - x, y - 12, 28 - y) >= clearance);
+        assert.ok(Math.hypot(Math.max(17 - x, x - 21, 0), Math.max(17 - y, y - 22, 0)) >= clearance);
+      }
+    }
+  }
+  finish.boundary = 'stock';
+  const plan = planJob(project);
+  assert.deepEqual(plan.blockers, []);
+  const { region } = plan.operations[0];
+  close(region.left, tool.diameter / 2 + 0.004);
+  close(region.right, project.stock.width - tool.diameter / 2 - 0.004);
+});
+
+test('a relief cannot be planned against an open vector boundary', () => {
+  const project = reliefDemoProject();
+  const line = shape('Open', [pt(25, 25), pt(40, 37)], false);
+  project.shapes = [line];
+  project.operations = [makeOperation('finish3d', [line.id], project)];
+  assert.match(planJob(project).blockers[0], /Assign closed vectors/);
 });

@@ -25,11 +25,12 @@ export function makeOperation(kind, shapeIds, project) {
   const preferred = { vcarve: 'vbit', drill: 'drill', finish3d: 'ball' }[kind] ?? 'flat';
   const tool = project.tools.find(item => item.kind === preferred) ?? project.tools[0];
   return {
-    id: id(), name: OPERATIONS[kind].label, kind, shapeIds: usesRelief(kind) ? [] : shapeIds, toolId: tool.id,
+    id: id(), name: OPERATIONS[kind].label, kind, shapeIds, toolId: tool.id,
     depth: kind === 'engrave' ? 0.5 : kind === 'vcarve' ? 3 : 2,
     startDepth: 0, side: 'outside', tabs: false, tabWidth: 10, tabHeight: 2, enabled: true,
     ...(kind === 'vcarve' ? { vcarveMode: 'auto', vcarveResolution: 0.4 } : {}),
     ...(usesRelief(kind) ? { rasterAxis: kind === 'rough3d' ? 'x' : 'y', margin: 2.5,
+      boundary: shapeIds.length ? 'vectors' : 'model', boundaryAllowance: 0,
       resolution: kind === 'rough3d' ? 0.7 : 0.4, allowance: kind === 'rough3d' ? 0.3 : 0 } : {}),
   };
 }
@@ -199,7 +200,6 @@ export function validateProject(value) {
     const toolId = string(o.toolId, 'operation tool');
     if (!toolIds.has(toolId)) fail('missing operation tool');
     const kind = oneOf(o.kind, 'toolpath type', Object.keys(OPERATIONS));
-    if (usesRelief(kind) && selected.length) fail('relief operation source');
     return { id: string(o.id, 'operation ID'), name: string(o.name, 'operation name'),
       kind, shapeIds: selected, toolId,
       depth: number(o.depth, 'cut depth', 0.01, 500), startDepth: number(o.startDepth, 'start depth', 0, 500),
@@ -213,6 +213,8 @@ export function validateProject(value) {
       ...(usesRelief(kind) ? {
         rasterAxis: oneOf(o.rasterAxis, 'raster direction', ['x', 'y']),
         margin: number(o.margin, 'relief boundary margin', 0, 500),
+        boundary: oneOf(o.boundary ?? 'model', 'relief machining boundary', ['model', 'vectors', 'stock']),
+        boundaryAllowance: number(o.boundaryAllowance ?? 0, 'relief wall allowance', 0, 500),
         resolution: number(o.resolution, 'relief sampling distance', 0.02, 25),
         allowance: number(o.allowance, 'roughing allowance', 0, 100),
       } : {}) };

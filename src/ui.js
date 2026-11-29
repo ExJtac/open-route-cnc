@@ -2,7 +2,6 @@ import { bounds, pathData, round } from './geometry.js';
 import { icon } from './icons.js';
 import { OPERATIONS, usesRelief } from './project.js';
 import { modelBounds } from './relief/model.js';
-import { reliefRegion } from './relief/toolpath.js';
 import { version } from '../package.json';
 import { MACHINE_TYPES, toolLengthInstruction } from './post.js';
 
@@ -188,12 +187,18 @@ function operationForm(state, o) {
   const index = state.project.operations.indexOf(o), p = 'operation.';
   const toolOptions = state.project.tools.map(tool => [tool.id, tool.name]);
   const resolved = state.plan.operations.find(item => item.operation.id === o.id)?.vcarveStrategy;
+  const vectorAssignment = `<div class="operation-meta"><span>${o.shapeIds.length} assigned vector${o.shapeIds.length === 1 ? '' : 's'}</span>
+    ${button('assign', 'Use selection', '', 'text-button', state.selected.length ? '' : 'disabled')}
+    ${button('select-assigned', 'Select assigned', '', 'text-button', o.shapeIds.length ? '' : 'disabled')}</div>`;
   return section('Toolpath settings', `${input('Name', p + 'name', o.name)}
     ${select('Tool', p + 'toolId', o.toolId, toolOptions)}
     ${usesRelief(o.kind) ? `${select('Raster direction', p + 'rasterAxis', o.rasterAxis, [['x', 'Along X'], ['y', 'Along Y']])}
-      <div class="fields grid2">${num('Boundary margin', p + 'margin', o.margin)}${num('Sampling distance', p + 'resolution', o.resolution)}</div>
+      ${select('Machining boundary', p + 'boundary', o.boundary, [['model', 'Model bounds'], ['vectors', 'Selected vectors'], ['stock', 'Stock bounds']])}
+      <div class="fields grid2">${o.boundary === 'model' ? num('Boundary margin', p + 'margin', o.margin) :
+        o.boundary === 'vectors' ? num('Wall allowance', p + 'boundaryAllowance', o.boundaryAllowance) : ''}
+        ${num('Sampling distance', p + 'resolution', o.resolution)}</div>
       ${o.kind === 'rough3d' ? num('Stock to leave', p + 'allowance', o.allowance) : ''}
-      <div class="operation-meta"><span>${state.project.relief ? h(state.project.relief.name) : 'No relief model'}</span></div>` : `    <div class="fields grid2">${num('Start depth', p + 'startDepth', o.startDepth)}${num(o.kind === 'vcarve' ? 'Max carve depth' : 'Cut depth', p + 'depth', o.depth)}</div>
+      ${o.boundary === 'vectors' ? vectorAssignment : ''}` : `    <div class="fields grid2">${num('Start depth', p + 'startDepth', o.startDepth)}${num(o.kind === 'vcarve' ? 'Max carve depth' : 'Cut depth', p + 'depth', o.depth)}</div>
     ${o.kind === 'vcarve' ?
       select('V-carve strategy', p + 'vcarveMode', o.vcarveMode, [['auto', 'Automatic'], ['medial', 'Medial (convex)'], ['raster', 'Raster (complex)']]) +
       (o.vcarveMode === 'auto' && resolved ? `<div class="operation-meta"><span>Automatic uses ${resolved === 'medial' ? 'medial' : 'raster'} carving for these outlines.</span></div>` : '') +
@@ -201,7 +206,7 @@ function operationForm(state, o) {
     ${o.kind === 'profile' ? select('Cut side', p + 'side', o.side, [['outside', 'Outside outline'], ['inside', 'Inside outline'], ['on', 'On line']]) +
       `<label class="check-control"><input data-field="${p}tabs" type="checkbox" ${o.tabs ? 'checked' : ''}><span>Hold part with four tabs</span></label>` +
       (o.tabs ? `<div class="fields grid2">${num('Tab width', p + 'tabWidth', o.tabWidth)}${num('Tab height', p + 'tabHeight', o.tabHeight)}</div>` : '') : ''}
-    <div class="operation-meta"><span>${o.shapeIds.length} assigned vectors</span>${button('assign', 'Use selection', '', 'text-button', state.selected.length ? '' : 'disabled')}${button('select-assigned', 'Select assigned', '', 'text-button', o.shapeIds.length ? '' : 'disabled')}</div>` }
+    ${vectorAssignment}` }
     <label class="check-control"><input data-field="${p}enabled" type="checkbox" ${o.enabled ? 'checked' : ''}><span>Include in export</span></label>
     <div class="form-actions">${compactIcon('reorder:-1', 'Move toolpath earlier', 'arrow-up', index > 0 ? '' : 'disabled')}
       ${compactIcon('reorder:1', 'Move toolpath later', 'arrow-down', index < state.project.operations.length - 1 ? '' : 'disabled')}
@@ -259,8 +264,8 @@ export function scene(state, pathsMarkup, rapidMarkup, draftMarkup) {
   const labelsY = Array.from({ length: Math.min(24, 1 + Math.floor(stock.height / snap)) }, (_, i) => i * snap);
   const showPaths = state.page !== 'design';
   const relief = project.relief && modelBounds(project.relief);
-  const operation = project.operations.find(o => o.id === state.operationId && usesRelief(o.kind));
-  const region = relief && operation && state.page === 'toolpaths' ? reliefRegion(relief, operation) : null;
+  const region = state.page === 'toolpaths' ? state.plan.operations.find(item => item.operation.id === state.operationId)?.region : null;
+  const regionPath = region?.polygons?.map(points => pathData(points, true)).join(' ');
   return `<svg id="drawing" class="drawing" xmlns="http://www.w3.org/2000/svg" data-viewport="true"
     viewBox="${camera.x} ${camera.y} ${camera.w} ${camera.h}" aria-label="Stock and vector canvas" role="img">
     <defs><pattern id="minor-grid" width="${grid}" height="${grid}" patternUnits="userSpaceOnUse"><path d="M${grid} 0H0V${grid}" fill="none" stroke="#dce5e5" stroke-width="0.65" vector-effect="non-scaling-stroke"/></pattern>
@@ -276,7 +281,8 @@ export function scene(state, pathsMarkup, rapidMarkup, draftMarkup) {
       ${labelsY.slice(1).map(t => `<text x="${-extent * 0.025}" y="${-t + extent * 0.007}" text-anchor="end">${round(out(t, stock.height) + y, 1)}</text>`).join('')}
     </g>
     <g class="stock-origin"><path d="M${x} ${y - extent * 0.037} V${y} H${x + extent * 0.037}"/><circle cx="${x}" cy="${y}" r="${extent * 0.008}"/><text x="${x - extent * 0.008}" y="${y + extent * 0.032}" style="font-size:${extent * 0.02}px" text-anchor="end">0,0</text></g>
-    ${region ? `<rect class="relief-margin" x="${region.left}" y="${-region.top}" width="${region.width}" height="${region.height}"><title>Relief machining boundary</title></rect>` : ''}
+    ${region ? (regionPath ? `<path class="relief-margin" d="${regionPath}" fill-rule="evenodd"><title>Tool center boundary</title></path>` :
+      `<rect class="relief-margin" x="${region.left}" y="${-region.top}" width="${region.width}" height="${region.height}"><title>Tool center boundary</title></rect>`) : ''}
     ${relief ? `<rect class="relief-footprint" x="${relief.left}" y="${-relief.top}" width="${relief.width}" height="${relief.height}"><title>${h(project.relief.name)}</title></rect>
       ${showPaths ? '' : `<text class="relief-title" x="${relief.left + relief.width / 2}" y="${-relief.top + relief.height * 0.51}" style="font-size:${Math.min(extent * 0.028, relief.width * 0.08)}px" text-anchor="middle">${h(project.relief.name.slice(0, 28))}</text>`}` : ''}
     ${project.clamps.map(c => `<rect class="clamp" x="${c.x}" y="${-c.y - c.height}" width="${c.width}" height="${c.height}" fill="url(#keep-out)"><title>${h(c.name)} (${c.z} mm high)</title></rect>`).join('')}

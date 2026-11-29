@@ -1,4 +1,4 @@
-import { EPS } from '../geometry.js';
+import { bounds, edges, EPS, nestedRings, offsetPolygons, pt, scanlineSpans } from '../geometry.js';
 import { variableRasterStrokes } from '../raster.js';
 import { SURFACE_MARGIN } from './surface.js';
 
@@ -9,13 +9,27 @@ export function reliefDepth(model, operation) {
   return model.topDepth + model.depth - (operation.kind === 'rough3d' ? operation.allowance : 0) - SURFACE_MARGIN;
 }
 
-export function reliefRegion(bounds, operation) {
+export function reliefRegion(model, operation, stock, tool, targets) {
+  if (operation.boundary === 'vectors') {
+    if (!targets.length || targets.some(item => !item.closed)) throw new Error('Assign closed vectors to use a vector boundary.');
+    const rings = nestedRings(targets);
+    const inset = tool.diameter / 2 + operation.boundaryAllowance + 0.004;
+    const polygons = rings.filter(ring => ring.level % 2 === 0).flatMap(ring => {
+      const holes = rings.filter(other => other.parent === ring).map(hole => ({ points: hole.points, hole: true }));
+      // Square joins stay outside the cutter-radius circle at protected corners.
+      const result = offsetPolygons([{ points: ring.points }, ...holes], -inset, { join: 'square' });
+      if (!result.length) throw new Error(`The tool and wall allowance do not fit inside ${ring.name}.`);
+      return result;
+    });
+    return { ...bounds(polygons.flat()), polygons };
+  }
+  if (operation.boundary === 'stock') {
+    const inset = tool.diameter / 2 + 0.004;
+    if (stock.width <= 2 * inset || stock.height <= 2 * inset) throw new Error('The tool does not fit within the stock.');
+    return { ...bounds([pt(inset, inset), pt(stock.width - inset, stock.height - inset)]), polygons: null };
+  }
   const m = operation.margin;
-  return {
-    left: bounds.left - m, right: bounds.right + m,
-    bottom: bounds.bottom - m, top: bounds.top + m,
-    width: bounds.width + 2 * m, height: bounds.height + 2 * m,
-  };
+  return { ...bounds([pt(model.left - m, model.bottom - m), pt(model.right + m, model.top + m)]), polygons: null };
 }
 
 function* roughRow(points, safeHeights, z, allowance) {
@@ -30,32 +44,40 @@ function* roughRow(points, safeHeights, z, allowance) {
   }
 }
 
-export function* reliefStrokes(surface, operation, tool, passes, moveLimit) {
-  const region = reliefRegion(surface.bounds, operation);
+export function* reliefStrokes(surface, region, operation, tool, passes, moveLimit) {
   const alongX = operation.rasterAxis === 'x';
-  const alongSpan = alongX ? region.width : region.height;
   const acrossSpan = alongX ? region.height : region.width;
-  const intervals = Math.ceil(alongSpan / operation.resolution);
-  const rows = Math.ceil(acrossSpan / tool.stepover) + 1;
+  const closedBoundary = region.polygons?.flatMap(points => edges(alongX ? points : points.map(p => pt(p.y, p.x))));
+  const rows = Math.ceil(acrossSpan / tool.stepover) + (closedBoundary ? 0 : 1);
   const roughing = operation.kind === 'rough3d';
-  if (intervals * rows > MAX_GRID_INTERVALS || intervals * rows * passes.length > moveLimit * (roughing ? 6 : 4)) {
-    throw new Error('The relief needs too many cutter samples. Increase sampling distance or stepover, or use a smaller model.');
-  }
+  const sampleError = 'The relief needs too many cutter samples. Increase sampling distance or stepover, or use a smaller machining boundary.';
+  if (rows > MAX_GRID_INTERVALS || rows * (closedBoundary?.length ?? 1) > MAX_INDEX_VISITS) throw new Error(sampleError);
 
   let visits = 0;
   const check = count => {
     visits += count;
     if (visits > MAX_INDEX_VISITS) throw new Error('The relief exceeds the surface comparison budget. Simplify overlapping triangles or use a coarser sampling distance.');
   };
-  const raster = Array.from({ length: rows }, (_, index) => {
-    const across = (alongX ? region.bottom : region.left) + acrossSpan * index / (rows - 1);
-    const points = Array.from({ length: intervals + 1 }, (_, j) => {
-      const travel = alongSpan * (index % 2 ? (intervals - j) : j) / intervals;
-      return alongX ? { x: region.left + travel, y: across } : { x: across, y: region.bottom + travel };
-    });
-    const heights = points.slice(1).map((p, i) => surface.sweptHeight(points[i], p, tool.diameter / 2, !roughing, check));
-    return { points, heights };
-  });
+  const raster = [];
+  let samples = 0;
+  for (let index = 0; index < rows; index++) {
+    const rowFraction = closedBoundary ? (index + 0.5) / rows : index / (rows - 1);
+    const across = (alongX ? region.bottom : region.left) + acrossSpan * rowFraction;
+    const spans = closedBoundary ? scanlineSpans(closedBoundary, across) :
+      [alongX ? [region.left, region.right] : [region.bottom, region.top]];
+    for (const [min, max] of spans) {
+      if (max - min < 0.002) continue;
+      const intervals = Math.ceil((max - min) / operation.resolution);
+      samples += intervals;
+      if (samples > MAX_GRID_INTERVALS || samples * passes.length > moveLimit * (roughing ? 6 : 4)) throw new Error(sampleError);
+      const points = Array.from({ length: intervals + 1 }, (_, j) => {
+        const along = min + (max - min) * (index % 2 ? (intervals - j) : j) / intervals;
+        return alongX ? pt(along, across) : pt(across, along);
+      });
+      const heights = points.slice(1).map((p, i) => surface.sweptHeight(points[i], p, tool.diameter / 2, !roughing, check));
+      raster.push({ points, heights });
+    }
+  }
 
   for (const depth of passes) {
     for (const { points, heights } of raster) {

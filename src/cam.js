@@ -106,7 +106,7 @@ function operationPlan(project, operation) {
     requireCondition(maxDepth > 0, 'The roughing allowance covers the entire relief depth. Reduce the allowance.');
     requireCondition(tool.stepover <= radius, 'Relief stepover must be at most half the tool diameter.');
   }
-  if (kind === 'vcarve' || kind === 'pocket' || (kind === 'profile' && side !== 'on')) {
+  if (kind === 'vcarve' || kind === 'pocket' || (kind === 'profile' && side !== 'on') || (relief && operation.boundary === 'vectors')) {
     requireCondition(targets.reduce((n, item) => n + item.points.length, 0) <= MAX_REGION_VERTICES,
       'The operation has too many outline vertices. Split it into smaller operations.');
   }
@@ -116,7 +116,7 @@ function operationPlan(project, operation) {
   }
 
   const moves = [];
-  let current = null, cutDistance = 0, seconds = 0, vcarveStrategy;
+  let current = null, cutDistance = 0, seconds = 0, vcarveStrategy, region;
   const at = (position, z, type, feed) => {
     const move = { ...position, z, type, ...(feed ? { feed } : {}) };
     requireCondition(moves.length < MAX_MOVES, 'This operation exceeds the move budget. Split it into smaller jobs.');
@@ -178,11 +178,11 @@ function operationPlan(project, operation) {
   const tabPaths = new Map();
   if (relief) {
     const surface = prepareSurface(project.relief);
-    const region = reliefRegion(surface.bounds, operation);
+    region = reliefRegion(surface.bounds, operation, stock, tool, targets);
     requireCondition(region.left - radius >= MARGIN && region.bottom - radius >= MARGIN &&
       region.right + radius <= stock.width - MARGIN && region.top + radius <= stock.height - MARGIN,
       'The relief boundary, margin and cutter do not fit the stock. Reposition or scale the model, or reduce the margin.');
-    for (const stroke of reliefStrokes(surface, operation, tool, passes, MAX_MOVES)) traceSurface(stroke);
+    for (const stroke of reliefStrokes(surface, region, operation, tool, passes, MAX_MOVES)) traceSurface(stroke);
     requireCondition(moves.length, 'There is no reachable material in this relief operation. Check the tool diameter, allowance and boundary margin.');
   } else if (kind === 'vcarve') {
     requireCondition(targets.every(s => s.closed), 'V-carving needs a closed convex outline.');
@@ -221,7 +221,7 @@ function operationPlan(project, operation) {
     for (const pass of passes) for (const path of paths) trace(path, -(startDepth + pass));
   }
   at(current, stock.clearance, 'lift');
-  return { operation, tool, moves, cutDistance, seconds, ...(vcarveStrategy ? { vcarveStrategy } : {}) };
+  return { operation, tool, moves, cutDistance, seconds, ...(vcarveStrategy ? { vcarveStrategy } : {}), ...(region ? { region } : {}) };
 }
 
 export function planJob(source) {

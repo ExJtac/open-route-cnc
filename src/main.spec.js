@@ -201,3 +201,22 @@ test('an SVG outline with a hole can use automatic raster V-carving', async ({ p
   await page.getByLabel('V-carve strategy').selectOption('raster');
   await expect(page.getByRole('button', { name: 'V-carve Ready' })).toBeVisible();
 });
+
+test('selected vector boundaries constrain a 3D operation and are editable in the planner', async ({ page }) => {
+  await page.goto('/');
+  await page.getByRole('button', { name: 'New', exact: true }).click();
+  await page.getByRole('button', { name: 'Sample relief' }).click();
+  const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="85mm" height="65mm" viewBox="0 0 85 65"><path id="Window" d="M20 20H65V45H20Z"/></svg>';
+  await page.locator('#file-picker').setInputFiles({ name: 'Window.svg', mimeType: 'image/svg+xml', buffer: Buffer.from(svg) });
+  await expect(stage(page).locator('.vector.chosen')).toHaveCount(1);
+  await step(page, 'Toolpaths').click();
+  await page.getByRole('button', { name: 'Add toolpath' }).click();
+  await page.getByRole('button', { name: /3D finishing Finish a relief/ }).click();
+  await expect(page.getByLabel('Machining boundary')).toHaveValue('vectors');
+  await expect(page.getByText('1 assigned vector', { exact: true })).toBeVisible();
+  await expect(stage(page).locator('path.relief-margin')).toHaveCount(1);
+  await page.getByLabel('Machining boundary').selectOption('stock');
+  await expect(stage(page).locator('rect.relief-margin')).toHaveCount(1);
+  await page.getByLabel('Machining boundary').selectOption('vectors');
+  await expect(stage(page).locator('path.relief-margin')).toHaveCount(1);
+});
