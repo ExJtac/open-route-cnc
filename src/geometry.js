@@ -21,6 +21,11 @@ export function bounds(points) {
   return { ...box, width: box.right - box.left, height: box.top - box.bottom };
 }
 
+export function boxesOverlap(a, b, padding = 0) {
+  return a.left <= b.right + padding && b.left <= a.right + padding &&
+    a.bottom <= b.top + padding && b.bottom <= a.top + padding;
+}
+
 export function area(points) {
   return points.reduce((total, a, index) => {
     const b = points[(index + 1) % points.length];
@@ -82,6 +87,8 @@ function onSegment(a, b, p) {
 }
 
 function intersects(a, b, c, d) {
+  if (Math.max(a.x, b.x) < Math.min(c.x, d.x) - EPS || Math.max(c.x, d.x) < Math.min(a.x, b.x) - EPS ||
+      Math.max(a.y, b.y) < Math.min(c.y, d.y) - EPS || Math.max(c.y, d.y) < Math.min(a.y, b.y) - EPS) return false;
   const abC = cross(a, b, c), abD = cross(a, b, d);
   const cdA = cross(c, d, a), cdB = cross(c, d, b);
   if (abC * abD < 0 && cdA * cdB < 0) return true;
@@ -152,12 +159,13 @@ export function inside(point, polygon) {
 export function nestedRings(paths) {
   const rings = paths.map(({ points, name }) => {
     assertSimple(points, name);
-    return { name, points, segments: edges(points), area: Math.abs(area(points)), level: 0, parent: null };
+    return { name, points, segments: edges(points), box: bounds(points), area: Math.abs(area(points)), level: 0, parent: null };
   });
   for (let i = 0; i < rings.length; i++) {
     const a = rings[i];
     for (let j = i + 1; j < rings.length; j++) {
       const b = rings[j];
+      if (!boxesOverlap(a.box, b.box, EPS)) continue;
       if (a.segments.some(([p, q]) => b.segments.some(([r, s]) => intersects(p, q, r, s)))) {
         throw new Error(`${a.name} and ${b.name} overlap or touch. Use separate operations or edit their outlines.`);
       }

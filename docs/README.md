@@ -50,7 +50,7 @@ The importer accepts one model of up to 12,000 triangles and 2 MB. It uses the u
 
 Import lettering converted to closed SVG paths and select the outer outlines and any inner counters together. The **Automatic** V-carve strategy uses medial paths for separate convex outlines up to 48 vertices when the complete relief fits the chosen bit and depth. It uses raster paths for other valid outlines, including concave shapes and nested holes.
 
-Use **Raster (complex)** to apply a maximum depth to wide regions and preserve holes even when the outline cannot fit the full V profile. The depth is limited by the entered maximum and tool diameter. Sampling distance and tool stepover determine how closely the raster approaches corners and flat areas. Overlapping, touching, or self-crossing outlines need cleanup before carving.
+Use **Raster (complex)** to apply a maximum depth to wide regions and preserve holes even when the outline cannot fit the full V profile. The depth is limited by the entered maximum and tool diameter. Sampling distance and tool stepover determine how closely the raster approaches corners and flat areas. The planner supports up to 6,000 outline vertices per V-carve, subject to raster and output size limits. Overlapping, touching, or self-crossing outlines need cleanup before carving.
 
 ## Open a native Vectric project
 

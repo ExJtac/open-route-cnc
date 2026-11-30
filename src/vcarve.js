@@ -1,9 +1,11 @@
-import { area, bounds, cross, dist, edges, EPS, nestedRings, pt, scanlineSpans, segmentDistance } from './geometry.js';
+import { area, boxesOverlap, cross, dist, edges, EPS, nestedRings, pt, scanlineSpans, segmentDistance } from './geometry.js';
 
 const MIN_SEGMENT = 0.002;
 const POST_MARGIN = 0.001;
 const MAX_SAMPLES = 52000;
-const MAX_COMPARISONS = 4200000;
+const MAX_SEARCH_STEPS = 4200000;
+const LEAF_SIZE = 8;
+const RASTER_BUDGET_ERROR = 'The V-carve raster is too detailed. Increase the sampling distance and stepover, or split the outlines.';
 
 function medialBranches(points, maximum, tool) {
   const lines = edges(points).map(([a, b]) => {
@@ -56,38 +58,81 @@ function convex(points) {
     ? normalized : null;
 }
 
+function edgeTree(entries) {
+  const box = { left: Infinity, right: -Infinity, bottom: Infinity, top: -Infinity };
+  for (const { box: edge } of entries) {
+    box.left = Math.min(box.left, edge.left);
+    box.right = Math.max(box.right, edge.right);
+    box.bottom = Math.min(box.bottom, edge.bottom);
+    box.top = Math.max(box.top, edge.top);
+  }
+  if (entries.length <= LEAF_SIZE) return { box, entries };
+  const horizontal = box.right - box.left >= box.top - box.bottom;
+  const centerSum = ({ box: b }) => horizontal ? b.left + b.right : b.bottom + b.top;
+  entries.sort((a, b) => centerSum(a) - centerSum(b));
+  const mid = Math.floor(entries.length / 2);
+  return { box, children: [edgeTree(entries.slice(0, mid)), edgeTree(entries.slice(mid))] };
+}
+
 function rasterPlan(rings, operation, tool) {
   const pitch = Math.min(tool.stepover, operation.vcarveResolution);
-  const boundary = rings.flatMap(ring => ring.segments);
-  const b = bounds(rings.flatMap(ring => ring.points));
-  const rowCount = Math.max(1, Math.ceil(b.height / pitch));
-  if (rowCount * boundary.length > MAX_COMPARISONS) throw new Error('The V-carve raster is too detailed. Increase the sampling distance and stepover, or split the outlines.');
+  const entries = rings.flatMap(ring => ring.segments.map(segment => {
+    const [a, b] = segment;
+    return { segment, box: { left: Math.min(a.x, b.x), right: Math.max(a.x, b.x),
+      bottom: Math.min(a.y, b.y), top: Math.max(a.y, b.y) } };
+  }));
+  const tree = edgeTree(entries);
+  const { left: xMin, right: xMax, bottom, top: yMax } = tree.box;
+  const height = yMax - bottom;
+  const rowCount = Math.max(1, Math.ceil(height / pitch));
   const slope = Math.tan(tool.angle * Math.PI / 360);
   const maxRadius = Math.min(tool.diameter / 2, operation.depth * slope);
   const top = -operation.startDepth;
   const rows = [];
-  let samples = 0, comparisons = rowCount * boundary.length, depth = 0;
+  let samples = 0, steps = 0, depth = 0;
+
+  const search = (node, query, use) => {
+    if (++steps > MAX_SEARCH_STEPS) throw new Error(RASTER_BUDGET_ERROR);
+    if (!boxesOverlap(node.box, query)) return;
+    if (node.children) {
+      for (const child of node.children) search(child, query, use);
+    } else {
+      steps += node.entries.length;
+      if (steps > MAX_SEARCH_STEPS) throw new Error(RASTER_BUDGET_ERROR);
+      for (const { box, segment } of node.entries) {
+        if (boxesOverlap(box, query)) use(segment);
+      }
+    }
+  };
+
   for (let row = 0; row < rowCount; row++) {
-    const y = b.bottom + (row + 0.5) * b.height / rowCount;
-    const nearby = boundary.filter(([a, b]) => Math.max(a.y, b.y) >= y - maxRadius && Math.min(a.y, b.y) <= y + maxRadius);
-    for (const [first, last] of scanlineSpans(boundary, y)) {
+    const y = bottom + (row + 0.5) * height / rowCount;
+    const crossing = [];
+    search(tree, { left: xMin, right: xMax, bottom: y, top: y }, segment => crossing.push(segment));
+    for (const [first, last] of scanlineSpans(crossing, y)) {
       const left = first + POST_MARGIN, right = last - POST_MARGIN;
       if (right - left <= MIN_SEGMENT) continue;
       const count = Math.ceil((right - left) / operation.vcarveResolution);
       samples += count;
-      comparisons += count * nearby.length;
-      if (samples > MAX_SAMPLES || comparisons > MAX_COMPARISONS) throw new Error('The V-carve raster is too detailed. Increase the sampling distance and stepover, or split the outlines.');
+      if (samples > MAX_SAMPLES) throw new Error(RASTER_BUDGET_ERROR);
       const points = Array.from({ length: count + 1 }, (_, i) => pt(left + (right - left) * i / count, y));
       if (row % 2) points.reverse();
       const heights = points.slice(1).map((p, i) => {
         let radius = maxRadius;
         const a = points[i];
-        const min = Math.min(a.x, p.x), max = Math.max(a.x, p.x);
-        for (const [c, d] of nearby) {
-          if (Math.max(c.x, d.x) < min - radius || Math.min(c.x, d.x) > max + radius) continue;
-          radius = Math.min(radius, segmentDistance(a, p, c, d));
-          if (radius <= POST_MARGIN) break;
-        }
+        // An edge closer than the specified radius must meet this expanded box.
+        const left = Math.min(a.x, p.x), right = Math.max(a.x, p.x);
+        const query = { left: left - radius, right: right + radius, bottom: y - radius, top: y + radius };
+        search(tree, query, ([c, d]) => {
+          if (radius <= POST_MARGIN) return;
+          const distance = segmentDistance(a, p, c, d);
+          if (distance >= radius) return;
+          radius = distance;
+          query.left = left - radius;
+          query.right = right + radius;
+          query.bottom = y - radius;
+          query.top = y + radius;
+        });
         // Compensate both XY and Z rounding in the exported program.
         const relative = Math.max(0, (radius - POST_MARGIN) / slope - POST_MARGIN);
         depth = Math.max(depth, relative);

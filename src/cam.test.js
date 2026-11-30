@@ -313,3 +313,41 @@ test('raster V-carving respects a concave notch and legacy medial mode rejects i
   project.operations[0].vcarveMode = 'medial';
   assert.match(planJob(project).blockers[0], /strictly convex/);
 });
+
+test('raster V-carving scales to a detailed sign and preserves every counter', () => {
+  const project = newProject();
+  const circle = (x, y, radius, count) => Array.from({ length: count }, (_, i) => {
+    const angle = i * 2 * Math.PI / count;
+    return pt(x + radius * Math.cos(angle), y + radius * Math.sin(angle));
+  });
+  const centers = Array.from({ length: 7 }, (_, i) => pt(33 + 37 * i, i % 2 ? 72 : 52));
+  project.shapes = centers.flatMap(({ x, y }, i) => [
+    shape(`Detail ${i + 1}`, circle(x, y, 13, 380), true),
+    shape(`Counter ${i + 1}`, circle(x, y, 8, 160), true),
+  ]);
+  project.operations = [makeOperation('vcarve', project.shapes.map(vector => vector.id), project)];
+  const plan = planJob(project);
+  assert.deepEqual(plan.blockers, []);
+  const [operation] = plan.operations;
+  assert.equal(operation.vcarveStrategy, 'raster');
+  assert.ok(operation.moves.length > 2000);
+  assert.match(outputFiles(plan)[0].text, /G1/);
+  const visited = new Set();
+  for (let i = 1; i < operation.moves.length; i++) {
+    const a = operation.moves[i - 1], b = operation.moves[i];
+    if (b.type !== 'cut') continue;
+    const center = centers.findIndex(p => Math.hypot(p.x - b.x, p.y - b.y) <= 13);
+    assert.notEqual(center, -1);
+    visited.add(center);
+    const p = centers[center];
+    for (const fraction of [0, 0.5, 1]) {
+      const x = a.x + (b.x - a.x) * fraction, y = a.y + (b.y - a.y) * fraction;
+      const z = a.z + (b.z - a.z) * fraction;
+      const distance = Math.hypot(p.x - x, p.y - y);
+      const radius = Math.max(0, -z) * Math.tan(Math.PI / 6);
+      assert.ok(distance - radius >= 7.998);
+      assert.ok(distance + radius <= 13.0001);
+    }
+  }
+  assert.equal(visited.size, centers.length);
+});

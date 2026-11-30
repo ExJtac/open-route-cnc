@@ -10,6 +10,7 @@ import { reliefDepth, reliefRaster, reliefRegion, reliefStrokes } from './relief
 
 const MAX_MOVES = 100000;
 const MAX_REGION_VERTICES = 2400;
+const MAX_VCARVE_VERTICES = 6000;
 const MAX_PASSES = 250;
 const MARGIN = 0.002;
 
@@ -142,7 +143,8 @@ function operationPlan(project, operation) {
     requireCondition(maxDepth > 0, 'The roughing allowance covers the entire relief depth. Reduce the allowance.');
   }
   if (kind === 'vcarve' || kind === 'pocket' || (kind === 'profile' && side !== 'on') || (relief && operation.boundary === 'vectors')) {
-    requireCondition(targets.reduce((n, item) => n + item.points.length, 0) <= MAX_REGION_VERTICES,
+    const limit = kind === 'vcarve' ? MAX_VCARVE_VERTICES : MAX_REGION_VERTICES;
+    requireCondition(targets.reduce((n, item) => n + item.points.length, 0) <= limit,
       'The operation has too many outline vertices. Split it into smaller operations.');
   }
   if (tabs && kind === 'profile') {
