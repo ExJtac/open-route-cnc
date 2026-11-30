@@ -72,13 +72,13 @@ test('native CRV skips a foreign group and keeps on parsing after an invalid cub
 
 test('native CRV reads live text and resumes authored geometry only after a verified text footer', () => {
   const read = brokenText => inspectCrv(arrayBuffer(fixtureCrv({ contours: { liveText: true, brokenText } }))).editable;
-  const text = [{ layer: 'Parts', text: 'HELLO SHOP', font: 'Fixture Serif' }];
+  const text = { layer: 'Parts', text: 'HELLO SHOP', font: 'Fixture Serif', originalId: '1d'.repeat(16) };
   const complete = read(false);
-  assert.deepEqual(complete.liveText, text);
+  assert.deepEqual(complete.liveText, [{ ...text, placement: { x: 40, y: 40, height: 8, angle: 0 } }]);
   assert.deepEqual(complete.shapes.map(shape => shape.name), ['Parts · 1', 'Parts · 3']);
   assert.equal(complete.skipped, 2);
   const broken = read(true);
-  assert.deepEqual(broken.liveText, text);
+  assert.deepEqual(broken.liveText, [text]);
   assert.deepEqual(broken.shapes.map(shape => shape.name), ['Parts · 1']);
   assert.equal(broken.skipped, 3);
 });

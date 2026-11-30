@@ -1,3 +1,4 @@
+import { MAX_TEXT_BLOCKS, validTextContent } from '../project.js';
 import { EPS } from '../geometry.js';
 import { CompoundFormatError, MAX_CFB_BYTES, readCompound } from './compound.js';
 import { readEditableContours } from './contours.js';
@@ -58,6 +59,8 @@ export function inspectCrv(buffer) {
   const preview = readPreview(compound.read('PreviewData/Preview2D_GIF', 512 * 1024));
   const vectorPath = 'VectorData/2dDataV2';
   const editable = material ? readEditableContours(compound.read(vectorPath, MAX_CFB_BYTES), material) : null;
+  const editableText = (editable?.liveText ?? []).filter(item => validTextContent(item.text) &&
+    item.font.trim() && item.font.length <= 100 && !/[\x00-\x1f]/u.test(item.font)).slice(0, MAX_TEXT_BLOCKS);
   const toolpathPath = 'Toolpaths/ToolpathData';
   const hasStoredToolpaths = compound.paths.includes(toolpathPath);
   let savedToolpaths = null;
@@ -72,6 +75,6 @@ export function inspectCrv(buffer) {
   const profileDrafts = material ? (savedToolpaths ?? []).filter(source => source.profile &&
     source.startDepth + source.cutDepth <= material.thickness + EPS &&
     (source.profile.side === 'on' && !source.profile.tabs || source.profile.selection.every(id => vectors.get(id)?.closed))) : [];
-  return { ...identity, material, preview, editable, hasVectors: compound.paths.includes(vectorPath),
+  return { ...identity, material, preview, editable, editableText, hasVectors: compound.paths.includes(vectorPath),
     hasStoredToolpaths, savedToolpaths, profileDrafts };
 }

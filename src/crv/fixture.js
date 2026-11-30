@@ -22,10 +22,10 @@ function parameter(tag, name, type, value) {
   return Buffer.concat([bytes(tag, 128), words(2), wideString(name), words(type), encoded]);
 }
 
-function textFixture(owner, broken) {
-  const params = [['_txtAL_Version', 1, 1], ['_txtAL_Text', 3, 'HELLO SHOP'], ['_txtAL_font_name', 3, 'Fixture Serif'], ['_txtblkIsOnCurve', 2, 0]];
+function textFixture(owner, broken, inMM, scale) {
+  const params = [['_txtAL_Version', 1, 1], ['_txtAL_Text', 3, 'HELLO SHOP'], ['_txtAL_font_name', 3, 'Fixture Serif'], ['_txtblkIsOnCurve', 2, 0], ['_txtAL_height', 0, 8 * scale], ['_txtAL_InMM', 2, inMM]];
   const baseCurve = Buffer.concat([words(1), bytes(7, 128), words(7, 0xffffffff), doubles([0.001]), Buffer.alloc(10), words(1),
-    bytes(0), words(2, 1), doubles([40, 40, 0, 60, 40, 0]), words(1)]);
+    bytes(0), words(2, 1), doubles([40 * scale, 40 * scale, 0, 60 * scale, 40 * scale, 0]), words(1)]);
   return Buffer.concat([declaration('txtBlock'), words(10), Buffer.alloc(16, 29), owner, Buffer.alloc(24), bytes(57, 128), words(1, params.length),
     ...params.map(args => parameter(59, ...args)), Buffer.alloc(20), versionRecord, Buffer.alloc(108), versionRecord,
     words(6, 1), declaration('txtLine'), words(2), Buffer.alloc(36), declaration('txtBaseCurve'), baseCurve, Buffer.alloc(272 - baseCurve.length),
@@ -85,7 +85,7 @@ function fixtureVectors(material, { multiSheet, unknownFirst, wrongOwner, gap, o
   const malformedGroup = Buffer.concat([groupLiteral, contour(literal, 18, open, layerId)]);
   const slots = grouped ? [tab(declaration('vcToolpathTab'), 0), tab(bytes(40, 128), 1)] : [];
   const objects = [contour(literal, 21, outline, wrongOwner ? generatedId : layerId, { hasTab: true, tabs: slots })];
-  if (liveText) objects.push(textFixture(layerId, brokenText));
+  if (liveText) objects.push(textFixture(layerId, brokenText, material[4], scale));
   if (grouped) {
     const curved = [[[badControl ? NaN : 10, 70, 30, 70], [10, 50], [30, 50]], [0, [30, 50], [10, 50]]];
     const counter = [[0, [18, 53], [22, 53]], [0, [22, 53], [22, 57]], [0, [22, 57], [18, 57]], [0, [18, 57], [18, 53]]];

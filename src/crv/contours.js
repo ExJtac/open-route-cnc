@@ -216,17 +216,27 @@ export function readEditableContours(bytes, material) {
         continue;
       }
       const textTag = classes.read(textClass, position, layer.limit);
-      if (textTag && readObjectId(bytes, view, textTag.body, layer)) {
+      const textId = textTag && readObjectId(bytes, view, textTag.body, layer);
+      if (textId) {
         const text = readLiveText(bytes, view, textTag.body, layer.limit, sheetId);
         if (text) {
-          const { end, ...content } = text;
-          liveText.push({ layer: layer.name, ...content });
+          const { end, placement, ...content } = text;
           classes.confirm(textClass, textTag.tag);
           const hasNext = end !== null && [contourClass, groupClass, textClass].some(type => {
             const next = classes.read(type, end, layer.limit);
             return next && readObjectId(bytes, view, next.body, layer);
           });
-          if (end !== null && (index === count - 1 || hasNext)) {
+          const bounded = end !== null && (index === count - 1 || hasNext);
+          const entry = { layer: layer.name, ...content, originalId: archiveId(textId) };
+          if (bounded) {
+            // Both the label and baseline must use a verified unit system.
+            if (placement && placement.inMM === (scale === 1)) {
+              entry.placement = { x: placement.x * scale, y: placement.y * scale,
+                height: placement.height * scale, angle: placement.angle };
+            }
+          }
+          liveText.push(entry);
+          if (bounded) {
             skipped++;
             position = end;
             continue;

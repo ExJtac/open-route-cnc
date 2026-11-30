@@ -15,7 +15,7 @@
 
 * { box-sizing: border-box; }
 body { margin: 0; min-width: 320px; }
-button, input, select { font: inherit; }
+button, input, select, textarea { font: inherit; }
 button { cursor: pointer; }
 button:disabled { cursor: default; opacity: 0.42; }
 button:focus-visible, input:focus-visible, select:focus-visible, pre:focus-visible { outline: 2px solid #188e75; outline-offset: 2px; }
@@ -146,7 +146,8 @@ h1 { font-size: clamp(23px, 2.2vw, 34px); font-weight: 700; letter-spacing: -0.0
 .input-wrap small { position: absolute; pointer-events: none; right: 8px; top: 50%; transform: translateY(-50%); font-size: 9px; color: #66827c; }
 .input-wrap:has(small) input { padding-right: 29px; }
 .input-wrap:has(small) input[data-field$="Feed"], .input-wrap input[data-field$=".feed"], .input-wrap input[data-field$=".plunge"] { padding-right: 45px; }
-.field input, .field select { width: 100%; box-sizing: border-box; min-width: 0; height: 34px; background: #f5f9f7; border: 1px solid #d8e5df; border-radius: 7px; padding: 0 8px; color: #263e3b; font-size: 12px; font-weight: 750; }
+.field input, .field select, .field textarea { width: 100%; box-sizing: border-box; min-width: 0; height: 34px; background: #f5f9f7; border: 1px solid #d8e5df; border-radius: 7px; padding: 0 8px; color: #263e3b; font-size: 12px; font-weight: 750; }
+.field textarea { height: auto; padding: 8px; resize: vertical; }
 .field input[type="number"] { appearance: textfield; }
 .field input::-webkit-inner-spin-button, .field input::-webkit-outer-spin-button { appearance: none; }
 .field input:disabled { opacity: 0.5; }

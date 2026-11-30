@@ -9,6 +9,7 @@ import { canCombineToolpaths, outputFiles } from './post.js';
 import { nestProject } from './nesting/layout.js';
 import { MAX_CFB_BYTES } from './crv/compound.js';
 import { inspectCrv } from './crv/inspect.js';
+import { MAX_FONT_BYTES, outlineText, readOutlineFont } from './text/outlines.js';
 import { angleAt, defaultRotary, rotaryTravel, workStock } from './rotary/setup.js';
 import { drawRotary } from './rotary/preview.js';
 import { importStl, modelBounds } from './relief/model.js';
@@ -121,7 +122,7 @@ function replace(project, { fit = false } = {}) {
 function changeProject(project) {
   state.page = 'design';
   state.mode = 'select';
-  state.designTab = project.relief ? 'relief' : 'job';
+  state.designTab = project.texts?.length ? 'text' : project.relief ? 'relief' : 'job';
   state.selected = [];
   state.polygon = [];
   closeDialog();
@@ -196,6 +197,52 @@ function applyModal() {
   message('Settings saved.');
 }
 
+async function saveText(generate) {
+  const { modal, project } = state;
+  if (modal?.kind !== 'text') return;
+  const submit = [...dialog.querySelectorAll('[data-action="outline-text"], [data-action="save-text"]')];
+  const error = dialog.querySelector('#text-error');
+  submit.forEach(button => { button.disabled = true; });
+  error.textContent = '';
+  try {
+    const fields = [...dialog.querySelectorAll('[data-field^="text."]')];
+    const patch = Object.fromEntries(fields.map(el => [el.dataset.field.split('.')[1], valueOfField(el)]));
+    const item = { ...modal.data.item, ...patch };
+    const existing = project.texts.find(text => text.id === item.id);
+    const shapes = project.shapes.filter(vector => vector.textId !== item.id);
+    const replaced = new Set(project.shapes.filter(vector => vector.textId === item.id).map(vector => vector.id));
+    if (replaced.size && !generate) throw new Error('Choose an outline font to regenerate this text.');
+    let vectors = [];
+    const next = { ...project, texts: project.texts.map(text => text === existing ? item : text), shapes };
+    validateProject(next);
+    if (generate) {
+      const fontFile = dialog.querySelector('#outline-font').files[0];
+      if (!fontFile) throw new Error('Choose a TTF or OTF outline font.');
+      if (fontFile.size > MAX_FONT_BYTES) throw new Error('Choose a TTF or OTF font under 8 MiB.');
+      const buffer = await fontFile.arrayBuffer();
+      if (modal !== state.modal || project !== state.project) return;
+      const font = readOutlineFont(buffer);
+      const family = (font.getEnglishName('fontFamily') ?? fontFile.name).replace(/[\x00-\x1f]/g, ' ').trim();
+      item.renderFont = family.slice(0, 100) || 'Local font';
+      vectors = outlineText(item, font);
+      next.shapes = [...shapes, ...vectors];
+      next.operations = project.operations.map(o => o.shapeIds.some(id => replaced.has(id))
+        ? { ...o, enabled: false, shapeIds: o.shapeIds.filter(id => !replaced.has(id)) } : o);
+    }
+    update(next, { fit: generate });
+    closeDialog();
+    if (vectors.length) {
+      state.selected = vectors.map(v => v.id);
+      render();
+    }
+    message(vectors.length ? `Generated ${vectors.length} text outlines. Review any affected toolpaths.` : 'Text saved.');
+  } catch (failure) {
+    error.textContent = failure.message;
+  } finally {
+    submit.forEach(button => { button.disabled = false; });
+  }
+}
+
 function selectVector(key, extend) {
   if (extend) state.selected = state.selected.includes(key) ? state.selected.filter(item => item !== key) : [...state.selected, key];
   else state.selected = [key];
@@ -236,7 +283,7 @@ function action(command, event) {
       return;
     case 'crv-stock':
     case 'crv-contours': {
-      const { material, editable, filename, profileDrafts, includeProfiles } = state.modal.data;
+      const { material, editable, editableText, filename, profileDrafts, includeProfiles } = state.modal.data;
       const contours = name === 'crv-contours' ? editable?.shapes : [];
       if (!material || !contours) return;
       const job = newProject();
@@ -245,6 +292,14 @@ function action(command, event) {
       job.stock = { ...job.stock, width, height, thickness };
       job.shapes = contours.map(vector => ({ ...shape(vector.name, vector.points, vector.closed),
         ...(vector.sourceGroup ? { sourceGroup: vector.sourceGroup } : {}) }));
+      if (name === 'crv-contours') job.texts = editableText.map(source => {
+        const { placement } = source;
+        const usable = placement && placement.x >= -10000 && placement.x <= 20000 &&
+          placement.y >= -10000 && placement.y <= 20000 && placement.height >= 0.1 && placement.height <= 10000;
+        return { id: id(), text: source.text, font: source.font, ...(usable ? placement : {
+          x: width * 0.1, y: height * 0.2, height: Math.max(0.1, Math.min(15, height * 0.2)), angle: 0,
+        }) };
+      });
       if (name === 'crv-contours' && includeProfiles) {
         const ids = new Map(contours.map((vector, index) => [vector.originalId, job.shapes[index].id]));
         job.operations = profileDrafts.map(source => {
@@ -254,7 +309,8 @@ function action(command, event) {
         });
       }
       changeProject(job);
-      message(job.operations.length ? `Imported ${contours.length} contours with ${job.operations.length} disabled profile drafts.` :
+      message(job.texts.length ? `Imported ${contours.length} contours and ${job.texts.length} editable text blocks.` :
+        job.operations.length ? `Imported ${contours.length} contours with ${job.operations.length} disabled profile drafts.` :
         contours.length ? `Imported ${contours.length} editable contours. Add toolpaths to prepare this job for cutting.` :
         'Started a blank job with the Vectric stock dimensions.');
       return;
@@ -290,6 +346,15 @@ function action(command, event) {
     case 'save': download(`${filename()}.oroute`, encodeProject(project), 'application/json'); message('Project file saved.'); return;
     case 'save-svg': download(`${filename()}.svg`, exportSvg(project), 'image/svg+xml'); return;
     case 'apply-dialog': applyModal(); return;
+    case 'edit-text': openDialog('text', { item: project.texts.find(t => t.id === argument) }); return;
+    case 'outline-text': void saveText(true); return;
+    case 'save-text': void saveText(false); return;
+    case 'select-text-outlines':
+      state.selected = project.shapes.filter(vector => vector.textId === argument).map(vector => vector.id);
+      state.designTab = 'vectors';
+      closeDialog();
+      render();
+      return;
     case 'page':
       stopPlayback();
       state.page = argument;
@@ -344,6 +409,7 @@ function action(command, event) {
     }
     case 'delete-shape': {
       const remove = new Set(state.selected);
+      if (project.shapes.some(v => v.textId && remove.has(v.id))) throw new Error('Change managed lettering in the Text panel, or duplicate its outlines to edit copies.');
       update({ ...project, shapes: project.shapes.filter(s => !remove.has(s.id)),
         operations: project.operations.map(o => ({ ...o, shapeIds: o.shapeIds.filter(key => !remove.has(key)) })) });
       return;
@@ -620,6 +686,7 @@ function bindStage() {
       if (g.moved && g.mode === 'move' && state.selected.length) {
         const { x, y } = pt(g.now.x - g.here.x, g.now.y - g.here.y);
         const project = state.project;
+        if (project.shapes.some(v => v.textId && state.selected.includes(v.id))) throw new Error('Move managed lettering in the Text panel.');
         update({ ...project, shapes: project.shapes.map(v => state.selected.includes(v.id) ? { ...v, points: v.points.map(p => pt(p.x + x, p.y + y)) } : v) });
         return;
       }

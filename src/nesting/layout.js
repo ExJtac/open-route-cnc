@@ -37,6 +37,9 @@ export function nestProject(project, selection, options) {
       if (relation === 'inside') { part.members.push(vector); assigned.add(vector.id); }
     }
   }
+  if (project.shapes.some(vector => vector.textId && assigned.has(vector.id))) {
+    throw new Error('Duplicate managed text outlines and use the copies for nesting.');
+  }
   if (selected.some(vector => !assigned.has(vector.id))) throw new Error('Every selected open vector must sit inside a selected closed outline.');
   const extra = parts.reduce((n, part) => n + part.members.length, 0) * (copies - 1);
   const points = project.shapes.reduce((n, vector) => n + vector.points.length, 0);

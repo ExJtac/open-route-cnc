@@ -502,3 +502,38 @@ test('CRV inspection reads live text and saved profiles and imports an opt-in di
   await page.getByRole('button', { name: 'Review G-code' }).click();
   await expect(page.getByLabel('Generated G-code')).toContainText('Z-3.0000');
 });
+
+test('edits recovered CRV text and generates persistent cutter-ready outlines from a local font', async ({ page }) => {
+  const { fixtureCrv } = await import('./crv/fixture.js');
+  const { fixtureFont } = await import('./text/fixture.js');
+  await page.goto('/');
+  await page.locator('#file-picker').setInputFiles({ name: 'Lettering.crv', mimeType: 'application/octet-stream',
+    buffer: fixtureCrv({ contours: { liveText: true } }) });
+  await page.getByRole('button', { name: 'Import editable contours' }).click();
+  await page.getByRole('button', { name: 'HELLO SHOP' }).click();
+  const editor = page.getByRole('dialog', { name: 'Edit live text' });
+  await expect(editor.getByLabel('Baseline X')).toHaveValue('40');
+  await expect(editor.getByLabel('Cap height')).toHaveValue('8');
+  await editor.getByLabel('Text content').fill('O');
+  await editor.getByRole('button', { name: 'Save text' }).click();
+  await page.getByRole('button', { name: 'O', exact: true }).click();
+  await editor.getByLabel('Outline font (.ttf or .otf)').setInputFiles({
+    name: 'fixture.otf', mimeType: 'font/otf', buffer: Buffer.from(fixtureFont()),
+  });
+  await editor.getByRole('button', { name: 'Generate outlines' }).click();
+  await expect(editor).toBeHidden();
+  await expect(stage(page).locator('[data-vector]')).toHaveCount(4);
+  await page.reload();
+  await page.getByRole('button', { name: 'Text', exact: true }).click();
+  await page.getByRole('button', { name: 'O', exact: true }).click();
+  await expect(editor.getByLabel('Text content')).toHaveValue('O');
+  await editor.getByRole('button', { name: 'Select outlines' }).click();
+  await expect(page.getByText('2 selected', { exact: true })).toBeVisible();
+  await step(page, 'Toolpaths').click();
+  await page.getByRole('button', { name: 'Add toolpath' }).click();
+  await page.getByRole('button', { name: /V-carve Vary depth/ }).click();
+  await expect(page.getByRole('button', { name: 'V-carve Ready' })).toBeVisible();
+  await step(page, 'Export').click();
+  await page.getByRole('button', { name: 'Review G-code' }).click();
+  await expect(page.getByLabel('Generated G-code')).toContainText('G1');
+});

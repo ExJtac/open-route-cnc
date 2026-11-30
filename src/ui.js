@@ -1,6 +1,6 @@
 import { bounds, pathData, round } from './geometry.js';
 import { icon } from './icons.js';
-import { OPERATIONS, usesRelief } from './project.js';
+import { MAX_TEXT_LENGTH, OPERATIONS, usesRelief } from './project.js';
 import { circumference, workStock } from './rotary/setup.js';
 import { modelBounds } from './relief/model.js';
 import { version } from '../package.json';
@@ -114,12 +114,12 @@ function previewControls(state) {
 }
 
 function panel(state) {
-  const tabs = state.page === 'design' ? [['job', 'Job setup'], ['vectors', 'Vectors'], ['relief', '3D relief']] :
+  const tabs = state.page === 'design' ? [['job', 'Job setup'], ['vectors', 'Vectors'], ['relief', '3D relief'], ...(state.project.texts.length ? [['text', 'Text']] : [])] :
     state.page === 'toolpaths' ? [['operations', 'Operations'], ['tools', 'Tool library']] : [];
   const active = state.page === 'design' ? state.designTab : state.camTab;
   const tabBar = tabs.length ? `<div class="panel-tabs" aria-label="Settings view">${tabs.map(([key, label]) =>
     `<button data-action="tab:${key}" class="${key === active ? 'selected-tab' : ''}" aria-pressed="${key === active}">${label}</button>`).join('')}</div>` : '';
-  return tabBar + (state.page === 'design' ? (active === 'job' ? jobPanel(state) : active === 'relief' ? reliefPanel(state) : vectorsPanel(state)) :
+  return tabBar + (state.page === 'design' ? ({ job: jobPanel, relief: reliefPanel, vectors: vectorsPanel, text: textPanel }[active](state)) :
     state.page === 'toolpaths' ? (active === 'operations' ? operationsPanel(state) : toolPanel(state)) :
     state.page === 'preview' ? previewPanel(state) : exportPanel(state));
 }
@@ -153,12 +153,18 @@ function vectorsPanel({ project, selected }) {
     <div class="item-list">${project.shapes.map(item => `<button class="vector-row ${selected.includes(item.id) ? 'item-current' : ''}" data-action="shape:${h(item.id)}" aria-pressed="${selected.includes(item.id)}">
       ${icon(item.closed ? 'shapes' : 'minus')}<span>${h(item.name)}</span><small>${item.closed ? 'Closed' : 'Open'}</small></button>`).join('') || '<div class="empty-small">No vectors yet.</div>'}</div>`,
     button('select-all', 'Select all', '', 'text-button', project.shapes.length ? '' : 'disabled')) +
-    (focus ? section('Vector properties', `${hasSourceGroup ? button(`select-source-group:${h(focus.sourceGroup)}`, 'Select source group', 'layers', 'outline wide') : ''}
+    (focus?.textId ? section('Text outline', button(`edit-text:${h(focus.textId)}`, 'Edit live text', 'pencil', 'outline wide')) :
+      focus ? section('Vector properties', `${hasSourceGroup ? button(`select-source-group:${h(focus.sourceGroup)}`, 'Select source group', 'layers', 'outline wide') : ''}
       ${input('Name', 'shape.name', focus.name)}
       <div class="fields grid2">${num('Left X', 'shape.left', b.left)}${num('Bottom Y', 'shape.bottom', b.bottom)}</div>
       <div class="fields grid2">${num('Width', 'shape.width', b.width, 'mm', b.width === 0)}${num('Height', 'shape.height', b.height, 'mm', b.height === 0)}</div>`) : '') +
     section('Nesting', button('nesting', 'Nest parts', 'layers', 'outline wide', !project.rotary && chosen.some(item => item.closed) ? '' : 'disabled')) +
     section('Vector files', button('save-svg', 'Export SVG', 'arrow-down-to-line', 'outline wide', project.shapes.length ? '' : 'disabled'));
+}
+
+function textPanel({ project }) {
+  return section('Live text', `<div class="item-list">${project.texts.map(item => `<div class="list-row">
+    <button data-action="edit-text:${h(item.id)}">${h(item.text)}</button><small>${h(item.renderFont ?? item.font)}</small></div>`).join('')}</div>`);
 }
 
 function reliefPanel({ project }) {
@@ -317,10 +323,25 @@ export function scene(state, pathsMarkup, rapidMarkup, draftMarkup) {
 
 export function dialogBody(kind, state, data = {}) {
   const { project } = state;
+  if (kind === 'text') {
+    const { item } = data;
+    const outlined = project.shapes.some(v => v.textId === item.id);
+    return { title: 'Edit live text', description: `The source font is ${item.font}. Review placement and lettering before cutting.`,
+      body: `${field('Text content', `<textarea data-field="text.text" maxlength="${MAX_TEXT_LENGTH}" rows="3">${h(item.text)}</textarea>`)}
+        <div class="fields grid2">${num('Baseline X', 'text.x', item.x)}${num('Baseline Y', 'text.y', item.y)}
+        ${num('Cap height', 'text.height', item.height)}${num('Angle', 'text.angle', item.angle, '°')}</div>
+        ${field('Outline font (.ttf or .otf)', '<input id="outline-font" type="file" accept=".ttf,.otf">')}
+        <p class="dialog-description">Choose the source font or a substitute. OpenRoute reads the font locally and saves the resulting contours.</p>
+        <p id="text-error" class="dialog-description" role="alert"></p>
+        <div class="dialog-footer">${button('close-dialog', 'Cancel', '', 'outline')}
+          ${outlined ? button(`select-text-outlines:${h(item.id)}`, 'Select outlines', '', 'outline') : button('save-text', 'Save text', '', 'outline')}
+          ${button('outline-text', 'Generate outlines', 'check', 'primary')}</div>` };
+  }
   if (kind === 'crv') {
-    const { material, filename, product, version, previewUrl, editable, hasVectors, hasStoredToolpaths, savedToolpaths, profileDrafts } = data;
+    const { material, filename, product, version, previewUrl, editable, editableText, hasVectors, hasStoredToolpaths, savedToolpaths, profileDrafts } = data;
     const contours = editable?.shapes.length ?? 0;
     const liveText = editable?.liveText ?? [];
+    const canImportDrawing = contours || editableText?.length;
     return { title: 'Vectric project inspection', description: `${filename} · ${product} ${version}`,
       body: `${previewUrl ? `<img class="crv-preview" src="${h(previewUrl)}" alt="Embedded Vectric drawing preview">` : '<p class="dialog-description">This project has no supported embedded preview.</p>'}
         ${material ? `<div class="crv-dimensions" aria-label="Source stock dimensions">
@@ -328,7 +349,8 @@ export function dialogBody(kind, state, data = {}) {
           <div><span>Length</span><strong>${round(material.height)} mm</strong></div>
           <div><span>Thickness</span><strong>${round(material.thickness)} mm</strong></div>
         </div>` : '<p class="dialog-description">The source material record is outside the verified stock layouts.</p>'}
-        <p class="dialog-description">${contours ? `${contours} editable ${contours === 1 ? 'contour' : 'contours'} available.${editable.skipped ? ` ${editable.skipped} source ${editable.skipped === 1 ? 'object requires' : 'objects require'} SVG or DXF transfer.` : ''}` : hasVectors ? 'No editable contours recovered. Export SVG or DXF from Vectric to transfer vectors.' : 'The project contains no supported vector stream.'}${hasStoredToolpaths && !savedToolpaths?.length ? ' Recreate saved toolpaths in OpenRoute.' : ''}</p>
+        <p class="dialog-description">${contours ? `${contours} editable ${contours === 1 ? 'contour' : 'contours'} available.${editable.skipped ? ` ${editable.skipped} source ${editableText?.length ? `${editable.skipped === 1 ? 'object needs' : 'objects need'} text conversion or separate vector transfer.` : `${editable.skipped === 1 ? 'object requires' : 'objects require'} SVG or DXF transfer.`}` : ''}` : hasVectors ? 'No editable contours recovered. Export SVG or DXF from Vectric to transfer vectors.' : 'The project contains no supported vector stream.'}${hasStoredToolpaths && !savedToolpaths?.length ? ' Recreate saved toolpaths in OpenRoute.' : ''}</p>
+        ${editableText?.length ? `<p class="dialog-description">${editableText.length} editable text blocks. Generate outlines from the Text panel.</p>` : ''}
         ${liveText.length ? `<details class="crv-records"><summary>Live text (${liveText.length})</summary><ul>${liveText.map(item =>
           `<li>${h(item.text)} <small>${h(item.font)} · ${h(item.layer)}</small></li>`).join('')}</ul></details>` : ''}
         ${savedToolpaths?.length ? `<details class="crv-records"><summary>Saved toolpaths (${savedToolpaths.length})</summary><ol>${savedToolpaths.map(item =>
@@ -336,8 +358,8 @@ export function dialogBody(kind, state, data = {}) {
         ${profileDrafts?.length ? `<label class="check-control"><input type="checkbox" data-field="crv.drafts"><span>Include disabled profile drafts (${profileDrafts.length})</span></label>
           <p class="dialog-description">Choose the cutter and review tab placement before enabling drafts. OpenRoute generates fresh motion.</p>` : ''}
         <div class="dialog-footer">${button('close-dialog', 'Close', '', 'outline')}
-        ${button('crv-stock', 'Start job with this stock', 'layers', contours ? 'outline' : 'primary', material ? '' : 'disabled')}
-        ${contours ? button('crv-contours', 'Import editable contours', '', 'primary') : ''}</div>` };
+        ${button('crv-stock', 'Start job with this stock', 'layers', canImportDrawing ? 'outline' : 'primary', material ? '' : 'disabled')}
+        ${canImportDrawing ? button('crv-contours', contours ? 'Import editable contours' : 'Import editable text', '', 'primary') : ''}</div>` };
   }
   if (kind === 'nesting') {
     const { layout, options } = data;

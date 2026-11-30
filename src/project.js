@@ -4,7 +4,11 @@ import { defaultRotary, circumference, rotaryTravel } from './rotary/setup.js';
 import { sampleRelief, validateFacets } from './relief/model.js';
 
 export const FORMAT = 'open-route-project';
-const VERSION = 5;
+const VERSION = 6;
+export const MAX_TEXT_BLOCKS = 80;
+export const MAX_TEXT_LENGTH = 240;
+export const validTextContent = text => typeof text === 'string' && text.trim() && text.length <= MAX_TEXT_LENGTH &&
+  !/[\x00-\x09\x0b-\x1f]/u.test(text);
 const validatedReliefs = new WeakSet();
 export const MAX_SHAPES = 160;
 export const MAX_PROJECT_POINTS = 16000;
@@ -49,7 +53,7 @@ export function newProject() {
       { id: 'drill-3', name: '3 mm drill', kind: 'drill', diameter: 3, angle: 60, feed: 300, plunge: 100, stepdown: 1, stepover: 1, rpm: 10000 },
       { id: 'ball-3', name: '3.175 mm ball nose', kind: 'ball', diameter: 3.175, angle: 60, feed: 500, plunge: 110, stepdown: 1.5, stepover: 0.55, rpm: 16000 },
     ],
-    shapes: [], clamps: [], operations: [], relief: null, rotary: null,
+    shapes: [], texts: [], clamps: [], operations: [], relief: null, rotary: null,
   };
 }
 
@@ -151,7 +155,7 @@ export function validateProject(value) {
 
   const input = obj(value, 'project');
   oneOf(input.format, 'format', [FORMAT]);
-  oneOf(input.version, 'version', [1, 2, 3, 4, VERSION]);
+  oneOf(input.version, 'version', [1, 2, 3, 4, 5, VERSION]);
   const name = string(input.name, 'job name');
   const s = obj(input.stock, 'stock'), m = obj(input.machine, 'machine');
   const stock = {
@@ -194,6 +198,15 @@ export function validateProject(value) {
     if (relief.width * relief.aspect < 0.01 || relief.width * relief.aspect > 10000) fail('relief height');
     validatedReliefs.add(relief);
   }
+  const texts = array(input.texts ?? [], 'text blocks', 0, MAX_TEXT_BLOCKS).map(item => {
+    const t = obj(item, 'text block');
+    if (!validTextContent(t.text)) fail('text content');
+    return { id: string(t.id, 'text ID'), text: t.text, font: string(t.font, 'source font'),
+      x: number(t.x, 'text X', -10000, 20000), y: number(t.y, 'text Y', -10000, 20000),
+      height: number(t.height, 'text cap height', 0.1, 10000), angle: number(t.angle, 'text angle', -360, 360),
+      ...(t.renderFont !== undefined ? { renderFont: string(t.renderFont, 'outline font') } : {}) };
+  });
+  const textIds = unique(texts.map(item => item.id), 'duplicate text IDs');
   const shapes = array(input.shapes, 'vectors', 0, MAX_SHAPES).map(item => {
     const v = obj(item, 'vector');
     const closed = bool(v.closed, 'closed vector flag');
@@ -206,6 +219,10 @@ export function validateProject(value) {
     const result = shape(string(v.name, 'vector name'), points, closed, string(v.id, 'vector ID'));
     if (result.points.length < (closed ? 3 : 2)) fail('distinct vector points');
     if (v.sourceGroup !== undefined) result.sourceGroup = string(v.sourceGroup, 'source group ID');
+    if (v.textId !== undefined) {
+      if (!closed || !textIds.has(v.textId)) fail('text outline owner');
+      result.textId = v.textId;
+    }
     return result;
   });
   const shapeIds = unique(shapes.map(item => item.id), 'duplicate vector IDs');
@@ -260,7 +277,7 @@ export function validateProject(value) {
       ...(kind === 'finish3d' ? { scallopHeight: number(o.scallopHeight ?? 0, 'flat-surface scallop target', 0, 50) } : {}) };
   });
   unique(operations.map(item => item.id), 'duplicate operation IDs');
-  return { format: FORMAT, version: VERSION, name, stock, machine, tools, shapes, clamps, operations, relief, rotary };
+  return { format: FORMAT, version: VERSION, name, stock, machine, tools, shapes, texts, clamps, operations, relief, rotary };
 }
 
 export function encodeProject(project) {

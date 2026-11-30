@@ -4,7 +4,7 @@ import { viteSingleFile } from 'vite-plugin-singlefile';
 import { buildDirectory } from './scripts/build-paths.js';
 
 const runtimeLicenses = [
-  'earcut/LICENSE', 'svgpath/LICENSE', 'dxf-parser/LICENSE', 'loglevel/LICENSE-MIT', 'morphdom/LICENSE',
+  'earcut/LICENSE', 'svgpath/LICENSE', 'dxf-parser/LICENSE', 'loglevel/LICENSE-MIT', 'morphdom/LICENSE', 'opentype.js/LICENSE',
   'lucide-static/LICENSE', '@fontsource-variable/manrope/LICENSE', '@fontsource-variable/space-grotesk/LICENSE',
 ];
 

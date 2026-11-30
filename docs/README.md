@@ -15,7 +15,7 @@ Open the HTML file from the [GitHub release](https://github.com/ExJtac/open-rout
 
 When consecutive toolpaths use the same tool, choose **Review G-code → Program layout → Combine adjacent toolpaths with the same tool**. Each combined file covers the range of toolpath numbers shown in its name. Toolpaths run in the order shown in the planner, with a clearance move between them. Each tool change begins a new file.
 
-Save **.oroute** to keep a portable project that includes the drawing, stock, workholding, settings, tools, and operation order. Open it to replace the current draft, or import an SVG or DXF to add vectors to the draft. The workbench opens OpenRoute project versions 1 through 5.
+Save **.oroute** to keep a portable project that includes the drawing, stock, workholding, settings, tools, and operation order. Open it to replace the current draft, or import an SVG or DXF to add vectors to the draft. The workbench opens OpenRoute project versions 1 through 6.
 
 ## Supported work
 
@@ -56,7 +56,7 @@ Use **Raster (complex)** to apply a maximum depth to wide regions and preserve h
 
 Choose a **.crv** file up to 16 MB from **Open**. OpenRoute reads it locally and shows the application version, embedded drawing preview, and stock dimensions for verified V12.0 material records. Choose **Import editable contours** to recover lines, circular arcs, and cubic Béziers from supported single-sheet designs. This includes curves nested in verified groups. Choose a vector in **Design → Vectors**, then **Select source group** to select all recovered members for a toolpath. **Start job with this stock** opens a blank job with those dimensions.
 
-Compare the editable drawing with the embedded preview before assigning toolpaths. The inspector shows recovered live text and font names alongside saved toolpath names and supported settings. Use SVG or DXF to transfer live text as geometry and for multi-sheet drawings.
+Compare the editable drawing with the embedded preview before assigning toolpaths. In **Design → Text**, edit the recovered wording, baseline, cap height, and angle. Choose a local TTF or OTF font and select **Generate outlines** to make closed contours, including letter counters. The project stores the text and contours. Font substitution and source typography can change the result. Use SVG or DXF for text on a curve, exact original lettering geometry, and multi-sheet drawings.
 
 Select **Include disabled profile drafts** to recover supported saved profiles with their source vector assignments, cut side, depths, and tab sizes. Choose the intended cutter and review tab placement before enabling a draft. OpenRoute recalculates the motion and generates its own tab locations. Saved V-carve and pocket recipes appear in the inspector for reference.
 
