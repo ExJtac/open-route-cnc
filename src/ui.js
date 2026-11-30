@@ -1,6 +1,6 @@
 import { bounds, pathData, round } from './geometry.js';
 import { icon } from './icons.js';
-import { MAX_TEXT_LENGTH, OPERATIONS, usesRelief } from './project.js';
+import { MAX_TEXT_LENGTH, operationVectorIds, OPERATIONS, usesRelief } from './project.js';
 import { circumference, workStock } from './rotary/setup.js';
 import { modelBounds } from './relief/model.js';
 import { version } from '../package.json';
@@ -204,11 +204,23 @@ function operationForm(state, o) {
   const toolOptions = state.project.tools.map(tool => [tool.id, tool.name]);
   const planned = state.plan.operations.find(item => item.operation.id === o.id);
   const resolved = planned?.vcarveStrategy;
+  const linked = o.textIds?.length ?? 0;
+  const outlineIds = operationVectorIds(state.project, o);
+  const textIsPending = o.textIds?.some(id => !state.project.shapes.some(vector => vector.textId === id));
+  const draftNote = {
+    profile: 'Check the cutter and tab placement. OpenRoute calculates fresh motion.',
+    pocket: 'Check the cutter and preview the pocket. OpenRoute uses one cutter and calculates its own passes.',
+    'vcarve-flat': 'Check the cutter and preview the carve at the source flat depth.',
+    'vcarve-limit': 'The source carves to full depth. Set an appropriate maximum depth and cutter before enabling.',
+  }[o.crvDraft];
   const vectorAssignment = `<div class="operation-meta"><span>${o.shapeIds.length} assigned vector${o.shapeIds.length === 1 ? '' : 's'}</span>
+    ${linked ? `<span>${linked} linked text ${linked === 1 ? 'block' : 'blocks'}</span>` : ''}
     ${button('assign', 'Use selection', '', 'text-button', state.selected.length ? '' : 'disabled')}
-    ${button('select-assigned', 'Select assigned', '', 'text-button', o.shapeIds.length ? '' : 'disabled')}</div>`;
+    ${button('select-assigned', 'Select assigned', '', 'text-button', outlineIds.length ? '' : 'disabled')}</div>
+    ${textIsPending ? '<p>Generate the linked lettering outlines in Design → Text before exporting.</p>' : ''}`;
   return section('Toolpath settings', `${input('Name', p + 'name', o.name)}
     ${select('Tool', p + 'toolId', o.toolId, toolOptions)}
+    ${draftNote ? `<p>${draftNote}</p>` : ''}
     ${usesRelief(o.kind) ? `${select('Raster direction', p + 'rasterAxis', o.rasterAxis, [['x', 'Along X'], ['y', 'Along Y']])}
       ${select('Machining boundary', p + 'boundary', o.boundary, [['model', 'Model bounds'], ['vectors', 'Selected vectors'], ['stock', 'Stock bounds']])}
       <div class="fields grid2">${o.boundary === 'model' ? num('Boundary margin', p + 'margin', o.margin) :
@@ -338,10 +350,11 @@ export function dialogBody(kind, state, data = {}) {
           ${button('outline-text', 'Generate outlines', 'check', 'primary')}</div>` };
   }
   if (kind === 'crv') {
-    const { material, filename, product, version, previewUrl, editable, editableText, hasVectors, hasStoredToolpaths, savedToolpaths, profileDrafts } = data;
+    const { material, filename, product, version, previewUrl, editable, editableText, hasVectors, hasStoredToolpaths, savedToolpaths, toolpathDrafts } = data;
     const contours = editable?.shapes.length ?? 0;
     const liveText = editable?.liveText ?? [];
     const canImportDrawing = contours || editableText?.length;
+    const draftKinds = toolpathDrafts?.every(draft => draft.operation === 'profile') ? 'profile' : 'toolpath';
     return { title: 'Vectric project inspection', description: `${filename} · ${product} ${version}`,
       body: `${previewUrl ? `<img class="crv-preview" src="${h(previewUrl)}" alt="Embedded Vectric drawing preview">` : '<p class="dialog-description">This project has no supported embedded preview.</p>'}
         ${material ? `<div class="crv-dimensions" aria-label="Source stock dimensions">
@@ -355,8 +368,8 @@ export function dialogBody(kind, state, data = {}) {
           `<li>${h(item.text)} <small>${h(item.font)} · ${h(item.layer)}</small></li>`).join('')}</ul></details>` : ''}
         ${savedToolpaths?.length ? `<details class="crv-records"><summary>Saved toolpaths (${savedToolpaths.length})</summary><ol>${savedToolpaths.map(item =>
           `<li>${h(item.name)}${item.kind ? ` <small>${h(item.kind)}${item.cutDepth !== undefined ? ` · ${round(item.cutDepth)} mm cut depth` : ''}</small>` : ''}</li>`).join('')}</ol></details>` : ''}
-        ${profileDrafts?.length ? `<label class="check-control"><input type="checkbox" data-field="crv.drafts"><span>Include disabled profile drafts (${profileDrafts.length})</span></label>
-          <p class="dialog-description">Choose the cutter and review tab placement before enabling drafts. OpenRoute generates fresh motion.</p>` : ''}
+        ${toolpathDrafts?.length ? `<label class="check-control"><input type="checkbox" data-field="crv.drafts"><span>Include disabled ${draftKinds} drafts (${toolpathDrafts.length})</span></label>
+          <p class="dialog-description">Choose cutters and review the settings and preview before exporting. OpenRoute generates fresh motion.</p>` : ''}
         <div class="dialog-footer">${button('close-dialog', 'Close', '', 'outline')}
         ${button('crv-stock', 'Start job with this stock', 'layers', canImportDrawing ? 'outline' : 'primary', material ? '' : 'disabled')}
         ${canImportDrawing ? button('crv-contours', contours ? 'Import editable contours' : 'Import editable text', '', 'primary') : ''}</div>` };

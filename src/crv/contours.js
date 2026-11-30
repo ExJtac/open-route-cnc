@@ -81,13 +81,14 @@ function sheetSpaceMatrix(view, offset) {
 
 function readGroup(bytes, view, offset, layer, sheetId) {
   const end = offset + 326;
-  if (end > layer.limit || !readObjectId(bytes, view, offset, layer) ||
+  const ownId = readObjectId(bytes, view, offset, layer);
+  if (end > layer.limit || !ownId ||
     !versionRecord(bytes, view, offset + 82) || !sheetSpaceMatrix(view, offset + 182) ||
     !versionRecord(bytes, view, offset + 254) || !matches(bytes, offset + 282, sheetId) ||
     view.getUint32(offset + 318, true) !== 1) return null;
   const count = view.getUint32(offset + 322, true);
   if (count > Math.floor((layer.limit - end) / 2)) return null;
-  return { end, count };
+  return { end, count, originalId: archiveId(ownId) };
 }
 
 function objectClasses(bytes, view) {
@@ -198,7 +199,7 @@ export function readEditableContours(bytes, material) {
   if (!layout) return null;
   const { layers, sheetId } = layout;
   const classes = objectClasses(bytes, view);
-  const shapes = [], liveText = [];
+  const shapes = [], liveText = [], groups = [];
   let skipped = 0, totalPoints = 0;
   const visit = (layer, start, count, prefix, depth, sourceGroup) => {
     let position = start;
@@ -208,11 +209,15 @@ export function readEditableContours(bytes, material) {
       const group = groupTag && readGroup(bytes, view, groupTag.body, layer, sheetId);
       if (group && depth < maxGroupDepth) {
         classes.confirm(groupClass, groupTag.tag);
+        const firstShape = shapes.length, omitted = skipped;
         position = visit(layer, group.end, group.count, `${path}.`, depth + 1, sourceGroup ?? `${layer.start}:${path}`);
         if (position === null) {
           skipped += count - index - 1;
           return null;
         }
+        // A group selection means all its source members, including any nested groups.
+        const members = skipped === omitted ? shapes.slice(firstShape).map(shape => shape.originalId) : [];
+        groups.push({ originalId: group.originalId, members });
         continue;
       }
       const textTag = classes.read(textClass, position, layer.limit);
@@ -231,8 +236,10 @@ export function readEditableContours(bytes, material) {
           if (bounded) {
             // Both the label and baseline must use a verified unit system.
             if (placement && placement.inMM === (scale === 1)) {
-              entry.placement = { x: placement.x * scale, y: placement.y * scale,
-                height: placement.height * scale, angle: placement.angle };
+              const x = placement.x * scale, y = placement.y * scale, height = placement.height * scale;
+              if (x >= -10000 && x <= 20000 && y >= -10000 && y <= 20000 && height >= 0.1 && height <= 10000) {
+                entry.placement = { x, y, height, angle: placement.angle };
+              }
             }
           }
           liveText.push(entry);
@@ -272,5 +279,5 @@ export function readEditableContours(bytes, material) {
     if (layer.count > Math.floor((layer.limit - layer.objects) / 2)) return null;
     visit(layer, layer.objects, layer.count, '', 0);
   }
-  return { shapes, skipped, ...(liveText.length ? { liveText } : {}) };
+  return { shapes, skipped, ...(liveText.length ? { liveText } : {}), ...(groups.length ? { groups } : {}) };
 }

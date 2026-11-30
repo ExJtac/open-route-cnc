@@ -537,3 +537,64 @@ test('edits recovered CRV text and generates persistent cutter-ready outlines fr
   await page.getByRole('button', { name: 'Review G-code' }).click();
   await expect(page.getByLabel('Generated G-code')).toContainText('G1');
 });
+
+test('a saved V-carve draft waits for linked text and follows updated outlines', async ({ page }) => {
+  const { fixtureCrv } = await import('./crv/fixture.js');
+  const { fixtureFont } = await import('./text/fixture.js');
+  await page.goto('/');
+  await page.locator('#file-picker').setInputFiles({ name: 'Lettering drafts.crv', mimeType: 'application/octet-stream',
+    buffer: fixtureCrv({ contours: { liveText: true }, savedToolpaths: { kind: 'vcarve' } }) });
+  const draft = page.getByLabel('Include disabled toolpath drafts (1)');
+  await expect(draft).not.toBeChecked();
+  await draft.check();
+  await page.getByRole('button', { name: 'Import editable contours' }).click();
+  await step(page, 'Toolpaths').click();
+  await page.getByRole('button', { name: 'Fixture lettering Off' }).click();
+  await expect(page.getByText('1 linked text block', { exact: true })).toBeVisible();
+  await page.getByLabel('Include in export').check();
+  await expect(page.getByText(/Generate outlines for all linked text blocks/)).toBeVisible();
+  await step(page, 'Export').click();
+  await expect(page.getByRole('button', { name: 'Review G-code' })).toBeDisabled();
+  await step(page, 'Design').click();
+  await page.getByRole('button', { name: 'HELLO SHOP' }).click();
+  const editor = page.getByRole('dialog', { name: 'Edit live text' });
+  await editor.getByLabel('Text content').fill('O');
+  await editor.getByLabel('Outline font (.ttf or .otf)').setInputFiles({
+    name: 'fixture.otf', mimeType: 'font/otf', buffer: Buffer.from(fixtureFont()),
+  });
+  await editor.getByRole('button', { name: 'Generate outlines' }).click();
+  await expect(editor).toBeHidden();
+  await step(page, 'Toolpaths').click();
+  await page.getByRole('button', { name: 'Fixture lettering Off' }).click();
+  await page.getByRole('button', { name: 'Select assigned' }).click();
+  await expect(stage(page).locator('.vector.chosen')).toHaveCount(3);
+  await page.getByLabel('Include in export').check();
+  await expect(page.getByRole('button', { name: 'Fixture lettering Ready' })).toBeVisible();
+  await step(page, 'Preview').click();
+  await expect(page.locator('.cut-motion')).toHaveCount(1);
+  await step(page, 'Export').click();
+  await page.getByRole('button', { name: 'Review G-code' }).click();
+  await expect(page.getByLabel('Generated G-code')).toContainText('G1');
+});
+
+test('a saved pocket draft imports its nested contours and produces reviewed G-code', async ({ page }) => {
+  const { fixtureCrv } = await import('./crv/fixture.js');
+  await page.goto('/');
+  await page.locator('#file-picker').setInputFiles({ name: 'Pocket draft.crv', mimeType: 'application/octet-stream',
+    buffer: fixtureCrv({ inches: true, contours: { grouped: true }, savedToolpaths: { kind: 'pocket' } }) });
+  const modal = page.getByRole('dialog', { name: 'Vectric project inspection' });
+  await modal.getByText('Saved toolpaths (1)').click();
+  await expect(modal.getByText('Pocket · 3 mm cut depth')).toBeVisible();
+  await modal.getByLabel('Include disabled toolpath drafts (1)').check();
+  await modal.getByRole('button', { name: 'Import editable contours' }).click();
+  await step(page, 'Toolpaths').click();
+  await page.getByRole('button', { name: 'Fixture pocket Off' }).click();
+  await expect(page.getByText('2 assigned vectors', { exact: true })).toBeVisible();
+  await expect(page.getByLabel('Start depth', { exact: true })).toHaveValue('1');
+  await expect(page.getByLabel('Cut depth', { exact: true })).toHaveValue('3');
+  await page.getByLabel('Include in export').check();
+  await expect(page.getByRole('button', { name: 'Fixture pocket Ready' })).toBeVisible();
+  await step(page, 'Export').click();
+  await page.getByRole('button', { name: 'Review G-code' }).click();
+  await expect(page.getByLabel('Generated G-code')).toContainText('Z-4.0000');
+});

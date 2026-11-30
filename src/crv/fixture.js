@@ -32,7 +32,7 @@ function textFixture(owner, broken, inMM, scale) {
     declaration('txtArcText'), words(broken ? 0 : 1), Buffer.alloc(63)]);
 }
 
-function toolpathFixture(material, { missingVector, advanced } = {}) {
+function toolpathFixture(material, { missingVector, advanced, kind = 'profile', flat } = {}) {
   const node = (tag, name, digest, suffix) => {
     const version = Buffer.from(versionRecord);
     version[63] = digest.charCodeAt(0);
@@ -41,15 +41,29 @@ function toolpathFixture(material, { missingVector, advanced } = {}) {
   const children = count => Buffer.concat([bytes(1, 0, 0), words(count)]);
   const ref = bytes(1, 128);
   const scale = material[4] ? 1 : 1 / 25.4;
-  const values = [['ToolpathType', 3, 'Profile Outside'], ['_ppdInMM', 2, material[4]], ['_ppdStartDepth', 0, 0],
+  const profile = [['ToolpathType', 3, 'Profile Outside'], ['_ppdInMM', 2, material[4]], ['_ppdStartDepth', 0, 0],
     ['_ppdCutDepth', 0, 3 * scale], ['_ppdAllowance', 0, advanced ? 0.2 : 0], ['_ppdProfileMode', 1, 0],
     ['_ppdDoFluting', 2, 0], ['_ppdProjectToolpath', 2, 0], ['_ppd3dTabs', 2, 0],
     ['_ppdUseTabs', 2, 1], ['_ppdTabLength', 0, 4 * scale], ['_ppdTabThickness', 0, 1 * scale]];
-  const cutout = Buffer.concat([bytes(1), declaration('mcProfileToolpath'), words(10), Buffer.alloc(16, 45), wideString('Fixture cutout'),
-    Buffer.alloc(90), bytes(1), declaration('veEntityGroup'), words(2), bytes(0), words(1), Buffer.alloc(16, missingVector ? 90 : 21),
-    ...values.map(args => parameter(9, ...args))]);
+  const vcarve = [['ToolpathType', 3, 'VCarveToolpath'], ['_vcpdVersion', 1, 6], ['_vcpdInMM', 2, material[4]],
+    ['_vcpdStartDepth', 0, 0], ['_vcpdFlatDepth', 0, flat ? 2 * scale : 0], ['_vcpdDoFlatBottom', 2, Number(Boolean(flat))],
+    ['_vcpdUseAreClearTool', 2, Number(Boolean(advanced))], ['_vcpdProjectToolpath', 2, 0], ['_vcpdUseSelectionOrder', 2, 0],
+    ['_vcpdUseStartPoint', 2, 0], ['_vcpdStartDepthFormula', 3, ''], ['_vcpdFlatDepthFormula', 3, '']];
+  const pocket = [['ToolpathType', 3, 'Pocket'], ['_mtpkpdVersion', 1, 1], ['_mtpkpdInMM', 2, material[4]],
+    ['_mtpkpdStartDepth', 0, 1 * scale], ['_mtpkpdCutDepth', 0, 3 * scale], ['_mtpkpdAllowance', 0, 0],
+    ['_mtpkpdStartDepthFormula', 3, ''], ['_mtpkpdCutDepthFormula', 3, ''], ['_mtpkpdAllowanceFormula', 3, ''],
+    ['_mtpkpdDoRaster', 2, Number(Boolean(advanced))], ['_mtpkpdProjectToolpath', 2, 0], ['_mtpkpdUseSelectionOrder', 2, 0],
+    ['_mtpkpdPocketMode', 1, 0], ['_mtpkptpdVersion', 1, 1], ['_mtpkptpdDoRamping', 2, 0],
+    ['_vcgfFilterUsed', 2, 0], ['_vcgfSetDepthFromGeometry', 2, 0]];
+  const name = { profile: 'Fixture cutout', vcarve: 'Fixture lettering', pocket: 'Fixture pocket' }[kind];
+  const selection = kind === 'pocket' ? [18] : kind === 'vcarve' ? [21, 29] : [21];
+  if (missingVector) selection[selection.length - 1] = 90;
+  const operation = Buffer.concat([bytes(1), declaration(kind === 'profile' ? 'mcProfileToolpath' : 'mcCompositeToolpath'),
+    words(10), Buffer.alloc(16, 45), wideString(name), Buffer.alloc(90), bytes(1), declaration('veEntityGroup'),
+    words(2), bytes(0), words(selection.length), ...selection.map(id => Buffer.alloc(16, id)),
+    ...{ profile, vcarve, pocket }[kind].map(args => parameter(9, ...args))]);
   return Buffer.concat([words(6, 1), ...node(declaration('mcToolpathNode'), 'Root', '1', children(2)),
-    ...node(ref, 'Top', '2', children(1)), ...node(ref, 'Fixture cutout', '3', cutout), ...node(ref, 'Bottom', '4', children(0))]);
+    ...node(ref, 'Top', '2', children(1)), ...node(ref, name, '3', operation), ...node(ref, 'Bottom', '4', children(0))]);
 }
 
 function fixtureVectors(material, { multiSheet, unknownFirst, wrongOwner, gap, outsideStock, grouped, badSheet, badControl, liveText, brokenText }) {

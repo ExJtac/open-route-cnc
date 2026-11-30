@@ -3,12 +3,13 @@ import '@fontsource-variable/space-grotesk';
 import './style.css';
 import morphdom from 'morphdom';
 import { bounds, dist, pathData, pt, rectangle, round } from './geometry.js';
-import { demoProject, drawingShape, encodeProject, id, makeOperation, newProject, OPERATIONS, reliefDemoProject, rotaryDemoProject, rotaryReliefDemoProject, shape, usesRelief, validateProject } from './project.js';
+import { demoProject, drawingShape, encodeProject, id, makeOperation, newProject, operationVectorIds, OPERATIONS, reliefDemoProject, rotaryDemoProject, rotaryReliefDemoProject, shape, usesRelief, validateProject } from './project.js';
 import { planJob } from './cam.js';
 import { canCombineToolpaths, outputFiles } from './post.js';
 import { nestProject } from './nesting/layout.js';
 import { MAX_CFB_BYTES } from './crv/compound.js';
 import { inspectCrv } from './crv/inspect.js';
+import { crvJob } from './crv/import-job.js';
 import { MAX_FONT_BYTES, outlineText, readOutlineFont } from './text/outlines.js';
 import { angleAt, defaultRotary, rotaryTravel, workStock } from './rotary/setup.js';
 import { drawRotary } from './rotary/preview.js';
@@ -226,7 +227,7 @@ async function saveText(generate) {
       item.renderFont = family.slice(0, 100) || 'Local font';
       vectors = outlineText(item, font);
       next.shapes = [...shapes, ...vectors];
-      next.operations = project.operations.map(o => o.shapeIds.some(id => replaced.has(id))
+      next.operations = project.operations.map(o => (o.textIds?.includes(item.id) || o.shapeIds.some(id => replaced.has(id)))
         ? { ...o, enabled: false, shapeIds: o.shapeIds.filter(id => !replaced.has(id)) } : o);
     }
     update(next, { fit: generate });
@@ -283,36 +284,17 @@ function action(command, event) {
       return;
     case 'crv-stock':
     case 'crv-contours': {
-      const { material, editable, editableText, filename, profileDrafts, includeProfiles } = state.modal.data;
-      const contours = name === 'crv-contours' ? editable?.shapes : [];
-      if (!material || !contours) return;
-      const job = newProject();
-      job.name = filename.replace(/\.crv$/i, '').replace(/[\x00-\x1f]/g, ' ').trim().slice(0, 100) || 'Vectric import';
-      const { width, height, thickness } = material;
-      job.stock = { ...job.stock, width, height, thickness };
-      job.shapes = contours.map(vector => ({ ...shape(vector.name, vector.points, vector.closed),
-        ...(vector.sourceGroup ? { sourceGroup: vector.sourceGroup } : {}) }));
-      if (name === 'crv-contours') job.texts = editableText.map(source => {
-        const { placement } = source;
-        const usable = placement && placement.x >= -10000 && placement.x <= 20000 &&
-          placement.y >= -10000 && placement.y <= 20000 && placement.height >= 0.1 && placement.height <= 10000;
-        return { id: id(), text: source.text, font: source.font, ...(usable ? placement : {
-          x: width * 0.1, y: height * 0.2, height: Math.max(0.1, Math.min(15, height * 0.2)), angle: 0,
-        }) };
-      });
-      if (name === 'crv-contours' && includeProfiles) {
-        const ids = new Map(contours.map((vector, index) => [vector.originalId, job.shapes[index].id]));
-        job.operations = profileDrafts.map(source => {
-          const { selection, ...profile } = source.profile;
-          return { ...makeOperation('profile', selection.map(id => ids.get(id)), job), ...profile,
-            name: source.name.slice(0, 100), startDepth: source.startDepth, depth: source.cutDepth, enabled: false };
-        });
-      }
+      const data = state.modal.data, drawing = name === 'crv-contours';
+      if (!data.material || (drawing && !data.editable)) return;
+      const job = crvJob(data, data.filename, { drawing, drafts: data.includeDrafts });
       changeProject(job);
-      message(job.texts.length ? `Imported ${contours.length} contours and ${job.texts.length} editable text blocks.` :
-        job.operations.length ? `Imported ${contours.length} contours with ${job.operations.length} disabled profile drafts.` :
-        contours.length ? `Imported ${contours.length} editable contours. Add toolpaths to prepare this job for cutting.` :
-        'Started a blank job with the Vectric stock dimensions.');
+      if (!drawing) message('Started a blank job with the Vectric stock dimensions.');
+      else {
+        const summary = [`${job.shapes.length} editable contours`];
+        if (job.texts.length) summary.push(`${job.texts.length} editable text blocks`);
+        if (job.operations.length) summary.push(`${job.operations.length} disabled toolpath drafts`);
+        message(`Imported ${summary.join(', ')}.`);
+      }
       return;
     }
     case 'confirm-open-project': changeProject(state.modal.data.project); message('Project opened.'); return;
@@ -416,7 +398,7 @@ function action(command, event) {
     }
     case 'operation':
       state.operationId = argument;
-      state.selected = project.operations.find(o => o.id === argument)?.shapeIds.slice() ?? [];
+      state.selected = operationVectorIds(project, project.operations.find(o => o.id === argument));
       render();
       return;
     case 'add-operation': openDialog('operation', { count: state.selected.length }); return;
@@ -429,10 +411,10 @@ function action(command, event) {
       closeDialog();
       return;
     }
-    case 'select-assigned': state.selected = operation.shapeIds.slice(); render(); return;
+    case 'select-assigned': state.selected = operationVectorIds(project, operation); render(); return;
     case 'assign':
       if (usesRelief(operation.kind) && operation.boundary !== 'vectors') return;
-      update({ ...project, operations: project.operations.map(o => o.id === operation.id ? { ...o, shapeIds: state.selected.slice() } : o) });
+      update({ ...project, operations: project.operations.map(o => o.id === operation.id ? { ...o, shapeIds: state.selected.slice(), textIds: undefined } : o) });
       return;
     case 'delete-operation':
       update({ ...project, operations: project.operations.filter(o => o.id !== operation.id) }); return;
@@ -494,7 +476,7 @@ document.addEventListener('change', event => {
   if (!field) return;
   try {
     if (dialog.contains(element) && field === 'crv.drafts') {
-      state.modal.data.includeProfiles = element.checked;
+      state.modal.data.includeDrafts = element.checked;
       return;
     }
     if (dialog.contains(element) && field.startsWith('nesting.')) {

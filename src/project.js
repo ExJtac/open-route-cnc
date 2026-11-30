@@ -24,6 +24,11 @@ export const OPERATIONS = {
 
 export const id = () => crypto.randomUUID();
 export const usesRelief = kind => kind === 'rough3d' || kind === 'finish3d';
+export function operationVectorIds(project, operation) {
+  const linked = new Set(operation.textIds);
+  return [...new Set([...operation.shapeIds, ...project.shapes.filter(vector => linked.has(vector.textId)).map(vector => vector.id)])];
+}
+
 export const shape = (name, points, closed, shapeId = id()) => ({ id: shapeId, name, points: cleanPoints(points.map(({ x, y }) => pt(x, y)), closed), closed });
 
 export function makeOperation(kind, shapeIds, project) {
@@ -255,8 +260,13 @@ export function validateProject(value) {
     const toolId = string(o.toolId, 'operation tool');
     if (!toolIds.has(toolId)) fail('missing operation tool');
     const kind = oneOf(o.kind, 'toolpath type', Object.keys(OPERATIONS));
+    const linked = array(o.textIds ?? [], 'selected text blocks', 0, MAX_TEXT_BLOCKS);
+    unique(linked, 'repeated operation text block');
+    if (linked.length && (!['vcarve', 'pocket'].includes(kind) || linked.some(id => !textIds.has(id)))) fail('operation text block');
     return { id: string(o.id, 'operation ID'), name: string(o.name, 'operation name'),
       kind, shapeIds: selected, toolId,
+      ...(linked.length ? { textIds: linked.slice() } : {}),
+      ...(o.crvDraft !== undefined ? { crvDraft: oneOf(o.crvDraft, 'CRV draft recipe', ['profile', 'pocket', 'vcarve-limit', 'vcarve-flat']) } : {}),
       depth: number(o.depth, 'cut depth', 0.01, 500), startDepth: number(o.startDepth, 'start depth', 0, 500),
       side: oneOf(o.side, 'profile side', ['outside', 'inside', 'on']), tabs: bool(o.tabs, 'tabs flag'),
       tabWidth: number(o.tabWidth, 'tab width', 0.1, 1000), tabHeight: number(o.tabHeight, 'tab height', 0.1, 500),

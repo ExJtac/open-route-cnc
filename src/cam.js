@@ -4,7 +4,7 @@ import { angleAt, rotaryTravel, workStock } from './rotary/setup.js';
 import { prepareRotaryRelief } from './rotary/relief.js';
 import { planVCarve } from './vcarve.js';
 import { variableRasterStrokes } from './raster.js';
-import { usesRelief, validateProject } from './project.js';
+import { operationVectorIds, usesRelief, validateProject } from './project.js';
 import { prepareSurface } from './relief/surface.js';
 import { reliefDepth, reliefRaster, reliefRegion, reliefStrokes } from './relief/toolpath.js';
 
@@ -115,7 +115,10 @@ function operationPlan(project, operation) {
   const tools = new Map(project.tools.map(t => [t.id, t]));
   const shapes = new Map(project.shapes.map(s => [s.id, s]));
   const tool = tools.get(operation.toolId);
-  const targets = operation.shapeIds.map(target => shapes.get(target));
+  const outlined = new Set(project.shapes.map(vector => vector.textId));
+  requireCondition(!operation.textIds || operation.textIds.every(id => outlined.has(id)),
+    'Generate outlines for all linked text blocks in Design → Text before exporting this toolpath.');
+  const targets = operationVectorIds(project, operation).map(target => shapes.get(target));
   const radius = tool.diameter / 2;
   const relief = usesRelief(kind);
   const requiredTool = { vcarve: 'vbit', drill: 'drill', profile: 'flat', pocket: 'flat', rough3d: 'flat', finish3d: 'ball' }[kind];

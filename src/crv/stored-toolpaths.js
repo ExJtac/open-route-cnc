@@ -7,6 +7,7 @@ const ascii = new TextDecoder();
 const knownFields = new Set(['ToolpathType', '_ppdInMM', '_ppdStartDepth', '_ppdCutDepth',
   '_ppdUseTabs', '_ppdTabLength', '_ppdTabThickness', '_ppdAllowance', '_ppdProfileMode',
   '_ppdDoFluting', '_ppdProjectToolpath', '_ppd3dTabs']);
+const recipeFields = /^(?:_vcpd|_mtpkpd|_mtpkptpd|_vcgf(?:FilterUsed|SetDepthFromGeometry)$)/;
 const profileSides = new Map([['Profile Outside', 'outside'], ['Profile Inside', 'inside'], ['Profile On', 'on']]);
 
 function nodeAt(bytes, view, body) {
@@ -42,30 +43,74 @@ function operationStart(bytes, view, node) {
 function readSelection(bytes, view, start, limit, known) {
   // The entity group is in the operation header, before the cached motion and recipes.
   const headerEnd = Math.min(limit, start + 4096);
-  let result;
+  let explicit, referenceResult, multipleReferences = false;
   for (let offset = start; offset + 12 <= headerEnd; offset++) {
     if (bytes[offset] !== 1) continue;
     const type = offset + 1;
     const reference = view.getUint16(type, true);
-    const body = reference === 0xffff && matches(bytes, type, entityGroup) ? type + entityGroup.length : type + 2;
-    if ((body === type + 2 && (reference <= 0x8000 || reference >= 0xffff)) || body + 9 > headerEnd ||
-      view.getUint32(body, true) !== 2 || bytes[body + 4] !== 0) continue;
+    const literal = reference === 0xffff && matches(bytes, type, entityGroup);
+    if (!literal && (reference <= 0x8000 || reference >= 0xffff)) continue;
+    const body = literal ? type + entityGroup.length : type + 2;
+    if (body + 9 > headerEnd || view.getUint32(body, true) !== 2 || bytes[body + 4] !== 0) continue;
     const count = view.getUint32(body + 5, true), first = body + 9;
-    if (!count || count > known.size || first + count * 16 > headerEnd) continue;
+    if (!count || first + count * 16 > headerEnd) continue;
     const ids = Array.from({ length: count }, (_, index) => archiveId(bytes.subarray(first + index * 16, first + (index + 1) * 16)));
-    if (new Set(ids).size !== count || !ids.every(id => known.has(id))) continue;
-    if (result) return null;
-    result = ids;
+    const resolved = ids.map(id => known.get(id));
+    const selection = new Set(ids).size === count && resolved.every(members => members?.length)
+      ? [...new Set(resolved.flat())] : null;
+    if (literal) {
+      if (explicit !== undefined) return null;
+      explicit = selection;
+    } else if (selection) {
+      multipleReferences ||= referenceResult !== undefined;
+      referenceResult = selection;
+    }
   }
-  return result ?? null;
+  return explicit !== undefined ? explicit : multipleReferences ? null : referenceResult ?? null;
+}
+
+function depthScale(read, prefix) {
+  const metric = read(prefix + 'InMM', 2);
+  return metric === 0 ? 25.4 : metric === 1 ? 1 : NaN;
+}
+
+function vcarveRecipe(read, select) {
+  const kind = 'V-carve', prefix = '_vcpd';
+  const scale = depthScale(read, prefix);
+  const startDepth = read(prefix + 'StartDepth', 0) * scale;
+  const flat = read(prefix + 'DoFlatBottom', 2);
+  const flatDepth = read(prefix + 'FlatDepth', 0) * scale;
+  if (read(prefix + 'Version', 1) !== 6 || !(startDepth >= 0 && startDepth < 500) ||
+    !(flat === 0 || flat === 1 && startDepth === 0 && flatDepth >= 0.01 && flatDepth <= 500)) return { kind };
+  const standard = ['UseAreClearTool', 'ProjectToolpath', 'UseSelectionOrder', 'UseStartPoint'].every(name => read(prefix + name, 2) === 0) &&
+    ['StartDepthFormula', 'FlatDepthFormula'].every(name => read(prefix + name, 3) === '');
+  const selection = standard ? select() : null;
+  return { kind, startDepth, ...(flat ? { cutDepth: flatDepth } : {}),
+    ...(selection ? { vcarve: { selection } } : {}) };
+}
+
+function pocketRecipe(read, select) {
+  const kind = 'Pocket', prefix = '_mtpkpd';
+  const scale = depthScale(read, prefix);
+  const startDepth = read(prefix + 'StartDepth', 0) * scale, cutDepth = read(prefix + 'CutDepth', 0) * scale;
+  if (read(prefix + 'Version', 1) !== 1 || !(startDepth >= 0 && cutDepth >= 0.01 && startDepth + cutDepth <= 500)) return { kind };
+  const standard = ['DoRaster', 'ProjectToolpath', 'UseSelectionOrder'].every(name => read(prefix + name, 2) === 0) &&
+    ['StartDepthFormula', 'CutDepthFormula', 'AllowanceFormula'].every(name => read(prefix + name, 3) === '') &&
+    read(prefix + 'Allowance', 0) === 0 && read(prefix + 'PocketMode', 1) === 0 &&
+    read('_mtpkptpdVersion', 1) === 1 && read('_mtpkptpdDoRamping', 2) === 0 &&
+    read('_vcgfFilterUsed', 2) === 0 && read('_vcgfSetDepthFromGeometry', 2) === 0;
+  const selection = standard ? select() : null;
+  return { kind, startDepth, cutDepth, ...(selection ? { pocket: { selection } } : {}) };
 }
 
 function readRecipe(bytes, view, start, limit, known) {
   const fields = new Map(), ambiguous = new Set();
+  let selectionEnd = limit;
   for (let offset = start; offset + 10 <= limit; offset++) {
     if (bytes[offset] !== 9 || !matches(bytes, offset, [9, 128, 2, 0, 0, 0])) continue;
     const parameter = readParameter(bytes, view, offset, limit, 0x8009);
-    if (!parameter || !knownFields.has(parameter.name)) continue;
+    if (!parameter || !(knownFields.has(parameter.name) || recipeFields.test(parameter.name))) continue;
+    if (parameter.name === 'ToolpathType') selectionEnd = Math.min(selectionEnd, offset);
     const other = fields.get(parameter.name);
     if (other && (other.type !== parameter.type || other.value !== parameter.value)) ambiguous.add(parameter.name);
     fields.set(parameter.name, parameter);
@@ -74,14 +119,16 @@ function readRecipe(bytes, view, start, limit, known) {
   const read = (name, type) => !ambiguous.has(name) && fields.get(name)?.type === type ? fields.get(name).value : undefined;
   const kind = read('ToolpathType', 3);
   if (!kind || /[\x00-\x1f]/u.test(kind) || kind.length > 100) return {};
-  const label = kind === 'VCarveToolpath' ? 'V-carve' : kind;
+  const select = () => readSelection(bytes, view, start, selectionEnd, known);
+  if (kind === 'VCarveToolpath') return vcarveRecipe(read, select);
+  if (kind === 'Pocket') return pocketRecipe(read, select);
+  const label = kind;
   const side = profileSides.get(kind);
   if (!side) return { kind: label };
-  const metric = read('_ppdInMM', 2);
-  const scale = metric === 0 ? 25.4 : metric === 1 ? 1 : NaN;
+  const scale = depthScale(read, '_ppd');
   const startDepth = read('_ppdStartDepth', 0) * scale, cutDepth = read('_ppdCutDepth', 0) * scale;
   if (!(startDepth >= 0 && cutDepth > 0 && startDepth + cutDepth <= 500)) return { kind: label };
-  const selection = readSelection(bytes, view, start, limit, known);
+  const selection = select();
   const tabs = read('_ppdUseTabs', 2);
   const tabWidth = read('_ppdTabLength', 0) * scale, tabHeight = read('_ppdTabThickness', 0) * scale;
   const usableTabs = tabs === 0 || (tabs === 1 && tabWidth >= 0.1 && tabWidth <= 1000 && tabHeight >= 0.1 && tabHeight <= 500);
@@ -91,7 +138,7 @@ function readRecipe(bytes, view, start, limit, known) {
     ...(selection && usableTabs && standard ? { profile: { selection, side, ...(tabs ? { tabs: true, tabWidth, tabHeight } : {}) } } : {}) };
 }
 
-export function readStoredToolpaths(bytes, shapes = []) {
+export function readStoredToolpaths(bytes, known) {
   if (!bytes || bytes.length < 110 || !matches(bytes, 0, [6, 0, 0, 0, 1, 0, 0, 0]) || !matches(bytes, 8, nodeClass)) return null;
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   const root = nodeAt(bytes, view, 8 + nodeClass.length);
@@ -117,12 +164,6 @@ export function readStoredToolpaths(bytes, shapes = []) {
     offset = start - 1;
   }
   if (bottom === undefined || nodes.length !== expected) return null;
-  const seen = new Set(), duplicates = new Set();
-  for (const shape of shapes) {
-    if (seen.has(shape.originalId)) duplicates.add(shape.originalId);
-    seen.add(shape.originalId);
-  }
-  for (const id of duplicates) seen.delete(id);
   return nodes.map((node, index) => ({ name: node.name,
-    ...readRecipe(bytes, view, node.start, nodes[index + 1]?.offset ?? bottom, seen) }));
+    ...readRecipe(bytes, view, node.start, nodes[index + 1]?.offset ?? bottom, known) }));
 }

@@ -52,6 +52,24 @@ function readPreview(bytes) {
   return bytes;
 }
 
+function sourceSelection(editable, editableText) {
+  const entries = new Map(), duplicates = new Set();
+  const add = (id, members) => {
+    if (entries.has(id)) duplicates.add(id);
+    entries.set(id, members);
+  };
+  for (const shape of editable?.shapes ?? []) add(shape.originalId, [shape.originalId]);
+  const textWithPlacement = new Set(editableText.filter(item => item.placement).map(item => item.originalId));
+  for (const item of editable?.liveText ?? []) add(item.originalId, textWithPlacement.has(item.originalId) ? [item.originalId] : []);
+  const groups = editable?.groups ?? [];
+  for (const group of groups) add(group.originalId, group.members);
+  for (const id of duplicates) entries.delete(id);
+  for (const group of groups) {
+    if (group.members.some(id => duplicates.has(id))) entries.delete(group.originalId);
+  }
+  return entries;
+}
+
 export function inspectCrv(buffer) {
   const compound = readCompound(buffer);
   const identity = readIdentity(compound.read('VersionData/Version', 2048));
@@ -66,15 +84,26 @@ export function inspectCrv(buffer) {
   let savedToolpaths = null;
   if (hasStoredToolpaths && identity.version.startsWith('12.0')) {
     try {
-      savedToolpaths = readStoredToolpaths(compound.read(toolpathPath, MAX_CFB_BYTES), editable?.shapes);
+      savedToolpaths = readStoredToolpaths(compound.read(toolpathPath, MAX_CFB_BYTES), sourceSelection(editable, editableText));
     } catch (error) {
       if (!(error instanceof CompoundFormatError)) throw error;
     }
   }
   const vectors = new Map(editable?.shapes.map(item => [item.originalId, item]));
+  const textIds = new Set(editableText.filter(item => item.placement).map(item => item.originalId));
   const profileDrafts = material ? (savedToolpaths ?? []).filter(source => source.profile &&
-    source.startDepth + source.cutDepth <= material.thickness + EPS &&
-    (source.profile.side === 'on' && !source.profile.tabs || source.profile.selection.every(id => vectors.get(id)?.closed))) : [];
+    source.cutDepth >= 0.01 && source.startDepth + source.cutDepth <= material.thickness + EPS &&
+    source.profile.selection.every(id => vectors.has(id) &&
+      (source.profile.side === 'on' && !source.profile.tabs || vectors.get(id).closed))) : [];
+  const profileSet = new Set(profileDrafts);
+  const toolpathDrafts = material ? (savedToolpaths ?? []).flatMap(source => {
+    if (profileSet.has(source)) return [{ ...source, operation: 'profile' }];
+    const operation = source.pocket ? 'pocket' : source.vcarve ? 'vcarve' : null;
+    if (!operation || material.thickness - source.startDepth < 0.01 ||
+      source.startDepth + (source.cutDepth ?? 0) > material.thickness + EPS ||
+      !source[operation].selection.every(id => textIds.has(id) || vectors.get(id)?.closed)) return [];
+    return [{ ...source, operation }];
+  }) : [];
   return { ...identity, material, preview, editable, editableText, hasVectors: compound.paths.includes(vectorPath),
-    hasStoredToolpaths, savedToolpaths, profileDrafts };
+    hasStoredToolpaths, savedToolpaths, profileDrafts, toolpathDrafts };
 }

@@ -2,6 +2,12 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { arrayBuffer, fixtureCrv } from './fixture.js';
 import { readCompound } from './compound.js';
+import { planJob } from '../cam.js';
+import { outputFiles } from '../post.js';
+import { encodeProject, validateProject } from '../project.js';
+import { fixtureFont } from '../text/fixture.js';
+import { outlineText, readOutlineFont } from '../text/outlines.js';
+import { crvJob } from './import-job.js';
 import { inspectCrv } from './inspect.js';
 import { bounds } from '../geometry.js';
 
@@ -126,4 +132,55 @@ test('compound reader supports regular and mini streams and rejects a circular s
 
 test('a renamed compound document cannot masquerade as a Vectric project', () => {
   assert.throws(() => inspectCrv(arrayBuffer(fixtureCrv({ product: 'Other Software' }))), /not a supported VCarve or Cut2D/);
+});
+
+
+test('saved pocket drafts flatten complete source groups and regenerate a program at the source depths', () => {
+  const read = (contours, savedToolpaths = {}) => inspectCrv(arrayBuffer(fixtureCrv({
+    inches: true, contours: { grouped: true, ...contours }, savedToolpaths: { kind: 'pocket', ...savedToolpaths },
+  })));
+  const info = read({});
+  const [source] = info.toolpathDrafts;
+  assert.equal(source.operation, 'pocket');
+  assert.deepEqual(source.pocket.selection, ['16'.repeat(16), '17'.repeat(16)]);
+  assert.ok(Math.abs(source.startDepth - 1) < 1e-10 && Math.abs(source.cutDepth - 3) < 1e-10);
+  assert.deepEqual(read({ badControl: true }).toolpathDrafts, []);
+  assert.deepEqual(read({}, { advanced: true }).toolpathDrafts, []);
+  assert.deepEqual(read({}, { missingVector: true }).toolpathDrafts, []);
+  assert.deepEqual(crvJob(info, 'Pocket.crv', { drawing: true }).operations, []);
+  const job = crvJob(info, 'Pocket.crv', { drawing: true, drafts: true });
+  assert.equal(job.operations[0].enabled, false);
+  assert.deepEqual(job.operations[0].shapeIds, job.shapes.slice(1, 3).map(vector => vector.id));
+  job.operations[0].enabled = true;
+  const plan = planJob(job);
+  assert.deepEqual(plan.blockers, []);
+  assert.match(outputFiles(plan)[0].text, /Z-4\.0000/);
+});
+
+test('saved V-carve drafts retain checked text references and wait for regenerated outlines', () => {
+  const read = (contours, savedToolpaths = {}) => inspectCrv(arrayBuffer(fixtureCrv({
+    contours: { liveText: true, ...contours }, savedToolpaths: { kind: 'vcarve', ...savedToolpaths },
+  })));
+  const info = read({});
+  assert.deepEqual(info.toolpathDrafts[0].vcarve.selection, ['15'.repeat(16), '1d'.repeat(16)]);
+  assert.equal(info.toolpathDrafts[0].cutDepth, undefined);
+  assert.equal(read({}, { flat: true }).toolpathDrafts[0].cutDepth, 2);
+  assert.deepEqual(read({ brokenText: true }).toolpathDrafts, []);
+  assert.deepEqual(read({}, { advanced: true }).toolpathDrafts, []);
+  const job = validateProject(JSON.parse(encodeProject(crvJob(info, 'Carve.crv', { drawing: true, drafts: true }))));
+  const [op] = job.operations;
+  assert.equal(op.enabled, false);
+  assert.equal(op.crvDraft, 'vcarve-limit');
+  assert.deepEqual(op.textIds, [job.texts[0].id]);
+  op.enabled = true;
+  assert.match(planJob(job).blockers.join(), /Generate outlines for all linked text blocks/);
+  assert.throws(() => outputFiles(planJob(job)), /Resolve all toolpath checks/);
+  const text = { ...job.texts[0], text: 'O' };
+  job.texts[0] = text;
+  job.shapes.push(...outlineText(text, readOutlineFont(fixtureFont())));
+  const plan = planJob(job);
+  assert.deepEqual(plan.blockers, []);
+  const [program] = outputFiles(plan);
+  assert.match(program.text, /G1/);
+  assert.ok(plan.operations[0].moves.some(move => move.type === 'cut' && move.x >= text.x && move.z < 0));
 });
