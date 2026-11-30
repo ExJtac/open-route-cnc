@@ -230,3 +230,26 @@ test('a V-bit uses the archived angle, and unverified rate units leave both rate
   assert.equal(corrupted.savedToolpaths[0].tool, undefined);
   assert.equal(corrupted.toolpathDrafts.length, 1);
 });
+
+test('native inspection preserves nested operation folders and separate 3D preview and cutter recovery', () => {
+  const read = (extra = {}, withPreview3d = true) => inspectCrv(arrayBuffer(fixtureCrv({
+    savedToolpaths: { kind: 'finish3d', tool: {}, folders: true, ...extra }, withPreview3d,
+  })));
+  const info = read();
+  const [first, second] = info.savedToolpaths;
+  assert.deepEqual([first.folder, second.folder], [['Carving'], ['Carving', 'Options']]);
+  assert.deepEqual([first.name, second.name], ['Fixture finishing', 'Fixture finishing 2']);
+  assert.deepEqual([first.kind, second.kind], ['3D finishing', '3D finishing']);
+  assert.equal(first.tool.kind, 'ball');
+  assert.deepEqual(info.toolpathDrafts, []);
+  assert.ok(info.preview3d?.length > 45);
+  const job = crvJob(info, 'Relief.crv', { cutters: true });
+  assert.equal(job.shapes.length, 0);
+  assert.equal(job.operations.length, 0);
+  assert.deepEqual(job.tools.filter(tool => tool.name === 'Fixture ball nose').map(tool => tool.diameter), [3.175]);
+
+  const incomplete = read({ incomplete: true });
+  assert.equal(incomplete.savedToolpaths, null);
+  assert.ok(incomplete.preview3d);
+  assert.equal(read({}, 'oversized').preview3d, null);
+});

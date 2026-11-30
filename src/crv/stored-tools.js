@@ -1,6 +1,7 @@
 import { declaration, matches } from './archive.js';
 
 const toolClasses = [
+  { tag: declaration('mcBallNoseTool'), number: 0, kind: 'ball' },
   { tag: declaration('mcEndMillTool'), number: 1, kind: 'flat' },
   { tag: declaration('mcVBitTool'), number: 3, kind: 'vbit' },
 ];

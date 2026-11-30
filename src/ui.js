@@ -354,13 +354,15 @@ export function dialogBody(kind, state, data = {}) {
           ${button('outline-text', 'Generate outlines', 'check', 'primary')}</div>` };
   }
   if (kind === 'crv') {
-    const { material, filename, product, version, previewUrl, editable, editableText, hasVectors, hasStoredToolpaths, savedToolpaths, toolpathDrafts } = data;
+    const { material, filename, product, version, previewUrl, preview3dUrl, editable, editableText, hasVectors, hasStoredToolpaths, savedToolpaths, toolpathDrafts } = data;
     const contours = editable?.shapes.length ?? 0;
     const liveText = editable?.liveText ?? [];
     const canImportDrawing = contours || editableText?.length;
     const draftKinds = toolpathDrafts?.every(draft => draft.operation === 'profile') ? 'profile' : 'toolpath';
     return { title: 'Vectric project inspection', description: `${filename} · ${product} ${version}`,
       body: `${previewUrl ? `<img class="crv-preview" src="${h(previewUrl)}" alt="Embedded Vectric drawing preview">` : '<p class="dialog-description">This project has no supported embedded preview.</p>'}
+        ${preview3dUrl ? `<details class="crv-records"><summary>3D preview</summary>
+          <img class="crv-preview" src="${h(preview3dUrl)}" alt="Embedded Vectric 3D preview"></details>` : ''}
         ${material ? `<div class="crv-dimensions" aria-label="Source stock dimensions">
           <div><span>Width</span><strong>${round(material.width)} mm</strong></div>
           <div><span>Length</span><strong>${round(material.height)} mm</strong></div>
@@ -371,10 +373,11 @@ export function dialogBody(kind, state, data = {}) {
         ${liveText.length ? `<details class="crv-records"><summary>Live text (${liveText.length})</summary><ul>${liveText.map(item =>
           `<li>${h(item.text)} <small>${h(item.font)} · ${h(item.layer)}</small></li>`).join('')}</ul></details>` : ''}
         ${savedToolpaths?.length ? `<details class="crv-records"><summary>Saved toolpaths (${savedToolpaths.length})</summary><ol>${savedToolpaths.map(item =>
-          `<li>${h(item.name)}${item.kind ? ` <small>${h(item.kind)}${item.cutDepth !== undefined ? ` · ${round(item.cutDepth)} mm cut depth` : ''}</small>` : ''}
+          `<li>${item.folder?.length ? `<small>${h(item.folder.join(' / '))} / </small>` : ''}${h(item.name)}${item.kind ? ` <small>${h(item.kind)}${item.cutDepth !== undefined ? ` · ${round(item.cutDepth)} mm cut depth` : ''}</small>` : ''}
             ${item.tool ? `<small>${h(item.tool.name)} · ${round(item.tool.diameter)} mm${item.tool.feed === null ? ' · Feed units unverified' : ''}</small>` : ''}</li>`).join('')}</ol></details>` : ''}
         ${toolpathDrafts?.length ? `<label class="check-control"><input type="checkbox" data-field="crv.drafts"><span>Include disabled ${draftKinds} drafts (${toolpathDrafts.length})</span></label>
           <p class="dialog-description">Choose cutters and review the settings and preview before exporting. OpenRoute generates fresh motion.</p>` : ''}
+        ${savedToolpaths?.some(item => item.tool) ? '<label class="check-control"><input type="checkbox" data-field="crv.cutters"><span>Keep all recovered cutters</span></label>' : ''}
         <div class="dialog-footer">${button('close-dialog', 'Close', '', 'outline')}
         ${button('crv-stock', 'Start job with this stock', 'layers', canImportDrawing ? 'outline' : 'primary', material ? '' : 'disabled')}
         ${canImportDrawing ? button('crv-contours', contours ? 'Import editable contours' : 'Import editable text', '', 'primary') : ''}</div>` };

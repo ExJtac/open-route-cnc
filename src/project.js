@@ -6,6 +6,7 @@ import { sampleRelief, validateFacets } from './relief/model.js';
 export const FORMAT = 'open-route-project';
 const VERSION = 7;
 export const MAX_TOOLS = 24;
+export const MAX_OPERATIONS = 80;
 export const MAX_TEXT_BLOCKS = 80;
 export const MAX_TEXT_LENGTH = 240;
 export const validTextContent = text => typeof text === 'string' && text.trim() && text.length <= MAX_TEXT_LENGTH &&
@@ -250,7 +251,7 @@ export function validateProject(value) {
       stepdown: number(t.stepdown, 'stepdown', 0.01, 250), stepover: number(t.stepover, 'stepover', 0.01, 100) };
   });
   const toolIds = unique(tools.map(item => item.id), 'duplicate tool IDs');
-  const operations = array(input.operations, 'operations', 0, 80).map(item => {
+  const operations = array(input.operations, 'operations', 0, MAX_OPERATIONS).map(item => {
     const o = obj(item, 'operation');
     const targets = array(o.shapeIds, 'selected vectors', 0, MAX_SHAPES);
     unique(targets, 'repeated operation vector');

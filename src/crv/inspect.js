@@ -1,6 +1,7 @@
-import { MAX_TEXT_BLOCKS, validTextContent } from '../project.js';
+import { MAX_OPERATIONS, MAX_TEXT_BLOCKS, validTextContent } from '../project.js';
 import { EPS } from '../geometry.js';
 import { CompoundFormatError, MAX_CFB_BYTES, readCompound } from './compound.js';
+import { matches } from './archive.js';
 import { readEditableContours } from './contours.js';
 import { readStoredToolpaths } from './stored-toolpaths.js';
 
@@ -52,6 +53,23 @@ function readPreview(bytes) {
   return bytes;
 }
 
+function readPreview3d(bytes) {
+  if (!bytes || bytes.length < 45 || !matches(bytes, 0, [137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82]) ||
+    !matches(bytes, bytes.length - 12, [0, 0, 0, 0, 73, 69, 78, 68, 174, 66, 96, 130])) return null;
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const width = view.getUint32(16), height = view.getUint32(20);
+  return width >= 1 && height >= 1 && width <= 2048 && height <= 2048 ? bytes : null;
+}
+
+function optionalPreview(compound, path, decode) {
+  try {
+    return decode(compound.read(path, 512 * 1024));
+  } catch (error) {
+    if (!(error instanceof CompoundFormatError)) throw error;
+    return null;
+  }
+}
+
 function sourceSelection(editable, editableText) {
   const entries = new Map(), duplicates = new Set();
   const add = (id, members) => {
@@ -74,7 +92,8 @@ export function inspectCrv(buffer) {
   const compound = readCompound(buffer);
   const identity = readIdentity(compound.read('VersionData/Version', 2048));
   const material = readMaterial(compound.read('VectorData/MaterialSize', 8192), identity.version);
-  const preview = readPreview(compound.read('PreviewData/Preview2D_GIF', 512 * 1024));
+  const preview = optionalPreview(compound, 'PreviewData/Preview2D_GIF', readPreview);
+  const preview3d = optionalPreview(compound, 'PreviewData/Preview3D_PNG', readPreview3d);
   const vectorPath = 'VectorData/2dDataV2';
   const editable = material ? readEditableContours(compound.read(vectorPath, MAX_CFB_BYTES), material) : null;
   const editableText = (editable?.liveText ?? []).filter(item => validTextContent(item.text) &&
@@ -103,7 +122,7 @@ export function inspectCrv(buffer) {
       source.startDepth + (source.cutDepth ?? 0) > material.thickness + EPS ||
       !source[operation].selection.every(id => textIds.has(id) || vectors.get(id)?.closed)) return [];
     return [{ ...source, operation }];
-  }) : [];
-  return { ...identity, material, preview, editable, editableText, hasVectors: compound.paths.includes(vectorPath),
+  }).slice(0, MAX_OPERATIONS) : [];
+  return { ...identity, material, preview, preview3d, editable, editableText, hasVectors: compound.paths.includes(vectorPath),
     hasStoredToolpaths, savedToolpaths, profileDrafts, toolpathDrafts };
 }

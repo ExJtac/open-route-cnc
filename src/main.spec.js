@@ -628,3 +628,23 @@ test('an imported cutter with unknown feed units waits for explicit rates before
   await page.getByRole('button', { name: 'Review G-code' }).click();
   await expect(page.getByLabel('Generated G-code')).toContainText('F100');
 });
+
+test('a CRV relief can display its saved 3D preview and carry the ball nose into a new job', async ({ page }) => {
+  const { fixtureCrv } = await import('./crv/fixture.js');
+  await page.goto('/');
+  await page.locator('#file-picker').setInputFiles({ name: 'Relief tool library.crv', mimeType: 'application/octet-stream',
+    buffer: fixtureCrv({ savedToolpaths: { kind: 'finish3d', tool: {}, folders: true }, withPreview3d: true }) });
+  const modal = page.getByRole('dialog', { name: 'Vectric project inspection' });
+  await modal.getByText('3D preview', { exact: true }).click();
+  const photo = modal.getByRole('img', { name: 'Embedded Vectric 3D preview' });
+  await expect(photo).toBeVisible();
+  await expect(photo).toHaveJSProperty('naturalWidth', 1);
+  await modal.getByText('Saved toolpaths (2)', { exact: true }).click();
+  await expect(modal.getByText('Carving / Options /', { exact: true })).toBeVisible();
+  await modal.getByLabel('Keep all recovered cutters').check();
+  await modal.getByRole('button', { name: 'Start job with this stock' }).click();
+  await step(page, 'Toolpaths').click();
+  await page.getByRole('button', { name: 'Tool library', exact: true }).click();
+  await page.getByRole('button', { name: 'Fixture ball nose 3.175 mm' }).click();
+  await expect(page.getByLabel('Cut feed', { exact: true })).toHaveValue('381');
+});

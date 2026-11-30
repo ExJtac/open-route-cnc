@@ -1,11 +1,29 @@
 import { id, makeOperation, MAX_TOOLS, newProject, shape, validateProject } from '../project.js';
 
-export function crvJob({ material, editable, editableText, toolpathDrafts }, filename, options = {}) {
+export function crvJob({ material, editable, editableText, savedToolpaths, toolpathDrafts }, filename, options = {}) {
   const job = newProject();
   job.name = filename.replace(/\.crv$/i, '').replace(/[\x00-\x1f]/g, ' ').trim().slice(0, 100) || 'Vectric import';
   const { width, height, thickness } = material;
   job.stock = { ...job.stock, width, height, thickness };
-  if (!options.drawing) return job;
+  const importedTools = new Map();
+  const importTool = source => {
+    const key = JSON.stringify(source);
+    if (!importedTools.has(key) && job.tools.length < MAX_TOOLS) {
+      const tool = { ...source, id: id() };
+      importedTools.set(key, tool);
+      job.tools.push(tool);
+    }
+    return importedTools.get(key);
+  };
+  const keepSavedCutters = () => {
+    if (options.cutters) {
+      for (const { tool } of savedToolpaths ?? []) if (tool) importTool(tool);
+    }
+  };
+  if (!options.drawing) {
+    keepSavedCutters();
+    return job;
+  }
 
   const shapeIds = new Map(), textIds = new Map();
   job.shapes = editable.shapes.map(vector => {
@@ -23,7 +41,6 @@ export function crvJob({ material, editable, editableText, toolpathDrafts }, fil
   });
 
   if (options.drafts) {
-    const importedTools = new Map();
     job.operations = toolpathDrafts.map(source => {
       const kind = source.operation;
       const { selection, ...settings } = source[kind];
@@ -32,13 +49,7 @@ export function crvJob({ material, editable, editableText, toolpathDrafts }, fil
       const operation = makeOperation(kind, contourSelection, job);
       const imported = source.tool;
       if (imported && imported.kind === job.tools.find(t => t.id === operation.toolId)?.kind) {
-        const key = JSON.stringify(imported);
-        if (!importedTools.has(key) && job.tools.length < MAX_TOOLS) {
-          const tool = { ...imported, id: id() };
-          importedTools.set(key, tool);
-          job.tools.push(tool);
-        }
-        operation.toolId = importedTools.get(key)?.id ?? operation.toolId;
+        operation.toolId = importTool(imported)?.id ?? operation.toolId;
       }
       const depth = source.cutDepth ?? Math.min(operation.depth, thickness - source.startDepth);
       const crvDraft = kind === 'vcarve' ? (source.cutDepth === undefined ? 'vcarve-limit' : 'vcarve-flat') : kind;
@@ -47,5 +58,6 @@ export function crvJob({ material, editable, editableText, toolpathDrafts }, fil
         startDepth: source.startDepth, depth, enabled: false };
     });
   }
+  keepSavedCutters();
   return validateProject(job);
 }

@@ -30,9 +30,14 @@ export function versionRecord(bytes, view, offset, limit = bytes.length) {
 }
 
 export function readParameter(bytes, view, offset, limit, tag) {
+  if (offset + 2 > limit || view.getUint16(offset, true) !== tag) return null;
+  return readParameterBody(bytes, view, offset + 2, limit);
+}
+
+export function readParameterBody(bytes, view, offset, limit) {
   const u32 = index => view.getUint32(index, true);
-  if (offset + 6 > limit || view.getUint16(offset, true) !== tag || u32(offset + 2) !== 2) return null;
-  const name = wideString(bytes, offset + 6, limit - 4);
+  if (offset + 4 > limit || u32(offset) !== 2) return null;
+  const name = wideString(bytes, offset + 4, limit - 4);
   if (!name?.value || name.value.length > 100) return null;
   const type = u32(name.end);
   const start = name.end + 4;

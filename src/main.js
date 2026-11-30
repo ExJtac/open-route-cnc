@@ -150,8 +150,9 @@ function openDialog(kind, data = {}) {
 }
 
 function clearModal() {
-  const url = state.modal?.data.previewUrl;
-  if (url) URL.revokeObjectURL(url);
+  for (const url of [state.modal?.data.previewUrl, state.modal?.data.preview3dUrl]) {
+    if (url) URL.revokeObjectURL(url);
+  }
   state.modal = null;
 }
 
@@ -286,9 +287,10 @@ function action(command, event) {
     case 'crv-contours': {
       const data = state.modal.data, drawing = name === 'crv-contours';
       if (!data.material || (drawing && !data.editable)) return;
-      const job = crvJob(data, data.filename, { drawing, drafts: data.includeDrafts });
+      const job = crvJob(data, data.filename, { drawing, drafts: data.includeDrafts, cutters: data.includeCutters });
       changeProject(job);
-      if (!drawing) message('Started a blank job with the Vectric stock dimensions.');
+      if (!drawing) message(data.includeCutters
+        ? 'Started a job with saved stock dimensions and cutters.' : 'Started a blank job with the Vectric stock dimensions.');
       else {
         const summary = [`${job.shapes.length} editable contours`];
         if (job.texts.length) summary.push(`${job.texts.length} editable text blocks`);
@@ -475,8 +477,9 @@ document.addEventListener('change', event => {
   const field = element.dataset.field;
   if (!field) return;
   try {
-    if (dialog.contains(element) && field === 'crv.drafts') {
-      state.modal.data.includeDrafts = element.checked;
+    if (dialog.contains(element) && (field === 'crv.drafts' || field === 'crv.cutters')) {
+      const option = field === 'crv.drafts' ? 'includeDrafts' : 'includeCutters';
+      state.modal.data[option] = element.checked;
       return;
     }
     if (dialog.contains(element) && field.startsWith('nesting.')) {
@@ -557,9 +560,10 @@ filePicker.addEventListener('change', async () => {
   try {
     if (/\.crv$/i.test(file.name)) {
       if (file.size > MAX_CFB_BYTES) throw new Error('Choose a .crv project smaller than 16 MB.');
-      const { preview, ...details } = inspectCrv(await file.arrayBuffer());
+      const { preview, preview3d, ...details } = inspectCrv(await file.arrayBuffer());
       const previewUrl = preview ? URL.createObjectURL(new Blob([preview], { type: 'image/gif' })) : null;
-      openDialog('crv', { ...details, previewUrl, filename: file.name });
+      const preview3dUrl = preview3d ? URL.createObjectURL(new Blob([preview3d], { type: 'image/png' })) : null;
+      openDialog('crv', { ...details, previewUrl, preview3dUrl, filename: file.name });
       return;
     }
     const isProject = /\.(oroute|json)$/i.test(file.name);

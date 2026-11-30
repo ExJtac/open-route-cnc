@@ -1,6 +1,7 @@
 import CFB from 'cfb';
 
 const gif = Buffer.from('R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7', 'base64');
+const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGOQ8qsHAAFtAOj4N36cAAAAAElFTkSuQmCC', 'base64');
 const wideString = value => Buffer.concat([Buffer.from([255, 254, 255, value.length]), Buffer.from(value, 'utf16le')]);
 const bytes = (...values) => Buffer.from(values);
 const words = (...values) => {
@@ -33,22 +34,22 @@ function textFixture(owner, broken, inMM, scale) {
 }
 
 function fixtureTool(kind, { rateUnits = 4, corrupted, reference = false } = {}) {
-  const vbit = kind === 'vcarve';
+  const vbit = kind === 'vcarve', ball = kind === 'finish3d';
   const header = Buffer.alloc(77);
   header.writeUInt32LE(corrupted ? 99 : 2, 0);
-  header.writeUInt32LE(vbit ? 3 : 1, 4);
+  header.writeUInt32LE(vbit ? 3 : ball ? 0 : 1, 4);
   header.writeUInt32LE(7, 16);
   [0.125, 0.05, 0.04, 15, 4].forEach((value, index) => header.writeDoubleLE(value, 21 + 8 * index));
   header.writeUInt32LE(rateUnits, 61);
   header.writeUInt32LE(12000, 65);
-  const name = Buffer.from(vbit ? 'Fixture V-bit\0' : 'Fixture end mill\0');
+  const name = Buffer.from(vbit ? 'Fixture V-bit\0' : ball ? 'Fixture ball nose\0' : 'Fixture end mill\0');
   header.writeUInt32LE(name.length, 73);
-  return Buffer.concat([reference ? bytes(7, 128) : declaration(vbit ? 'mcVBitTool' : 'mcEndMillTool'), header,
+  return Buffer.concat([reference ? bytes(7, 128) : declaration(vbit ? 'mcVBitTool' : ball ? 'mcBallNoseTool' : 'mcEndMillTool'), header,
     name, doubles([0]), words(1, 1, 0), ...(vbit ? [words(1), doubles([75])] : []),
     words(3), bytes(0), doubles([0.2, 0.2, 0, 0.4])]);
 }
 
-function toolpathFixture(material, { missingVector, advanced, kind = 'profile', flat, tool, repeat = false } = {}) {
+function toolpathFixture(material, { missingVector, advanced, kind = 'profile', flat, tool, repeat = false, folders = false, incomplete = false } = {}) {
   const node = (tag, name, digest, suffix) => {
     const version = Buffer.from(versionRecord);
     version[63] = digest.charCodeAt(0);
@@ -71,17 +72,26 @@ function toolpathFixture(material, { missingVector, advanced, kind = 'profile', 
     ['_mtpkpdDoRaster', 2, Number(Boolean(advanced))], ['_mtpkpdProjectToolpath', 2, 0], ['_mtpkpdUseSelectionOrder', 2, 0],
     ['_mtpkpdPocketMode', 1, 0], ['_mtpkptpdVersion', 1, 1], ['_mtpkptpdDoRamping', 2, 0],
     ['_vcgfFilterUsed', 2, 0], ['_vcgfSetDepthFromGeometry', 2, 0]];
-  const name = { profile: 'Fixture cutout', vcarve: 'Fixture lettering', pocket: 'Fixture pocket' }[kind];
+  const finish3d = [['ToolpathType', 3, 'FinishMachine']];
+  const name = { profile: 'Fixture cutout', vcarve: 'Fixture lettering', pocket: 'Fixture pocket', finish3d: 'Fixture finishing' }[kind];
   const selection = kind === 'pocket' ? [18] : kind === 'vcarve' ? [21, 29] : [21];
   if (missingVector) selection[selection.length - 1] = 90;
-  const operation = (label, reference) => Buffer.concat([bytes(1), declaration(kind === 'profile' ? 'mcProfileToolpath' : 'mcCompositeToolpath'),
+  const geometryId = parameter(11, 'db_geom_id', 3, '720b7436-e02b-4a45-9d43-243ebddf314b');
+  const metadata = [declaration('utParameter'), geometryId.subarray(2), parameter(11, 'db_version', 1, 1)];
+  const operation = (label, reference) => Buffer.concat([bytes(Number(!folders || !reference)), declaration(kind === 'profile' ? 'mcProfileToolpath' : 'mcCompositeToolpath'),
     words(10), Buffer.alloc(16, 45), wideString(label), tool ? fixtureTool(kind, { ...tool, reference }) : Buffer.alloc(90),
-    bytes(1), declaration('veEntityGroup'), words(2), bytes(0), words(selection.length), ...selection.map(id => Buffer.alloc(16, id)),
-    ...{ profile, vcarve, pocket }[kind].map(args => parameter(9, ...args))]);
+    ...(folders && !reference ? metadata : []), bytes(1), declaration('veEntityGroup'), words(2), bytes(0),
+    words(selection.length), ...selection.map(id => Buffer.alloc(16, id)),
+    ...{ profile, vcarve, pocket, finish3d }[kind].map(args => parameter(folders ? 11 : 9, ...args))]);
   const duplicate = `${name} 2`;
-  return Buffer.concat([words(6, 1), ...node(declaration('mcToolpathNode'), 'Root', '1', children(2)),
-    ...node(ref, 'Top', '2', children(repeat ? 2 : 1)), ...node(ref, name, '3', operation(name, false)),
-    ...(repeat ? node(ref, duplicate, '5', operation(duplicate, true)) : []), ...node(ref, 'Bottom', '4', children(0))]);
+  const start = [words(6, 1), ...node(declaration('mcToolpathNode'), 'Root', '1', children(2))];
+  const first = node(ref, name, '3', operation(name, false));
+  const second = node(ref, duplicate, '5', operation(duplicate, true));
+  const end = node(ref, 'Bottom', '4', children(0));
+  if (!folders) return Buffer.concat([...start, ...node(ref, 'Top', '2', children(repeat ? 2 : 1)), ...first, ...(repeat ? second : []), ...end]);
+  return Buffer.concat([...start, ...node(ref, 'Top', '2', children(1)),
+    ...node(declaration('mcToolpathGroupNode'), 'Carving', '6', children(incomplete ? 3 : 2)), ...first,
+    ...node(bytes(4, 128), 'Options', '7', children(1)), ...second, ...end]);
 }
 
 function fixtureVectors(material, { multiSheet, unknownFirst, wrongOwner, gap, outsideStock, grouped, badSheet, badControl, liveText, brokenText }) {
@@ -137,7 +147,7 @@ function fixtureVectors(material, { multiSheet, unknownFirst, wrongOwner, gap, o
     words(3), versionRecord, wideString('Sheet 1'), material, versionRecord]);
 }
 
-export function fixtureCrv({ product = 'VCarve Pro', version = '12.000', inches = false, withPreview = true, contours, savedToolpaths } = {}) {
+export function fixtureCrv({ product = 'VCarve Pro', version = '12.000', inches = false, withPreview = true, withPreview3d, contours, savedToolpaths } = {}) {
   const file = CFB.utils.cfb_new();
   const material = Buffer.alloc(434);
   material.writeUInt32LE(8, 0);
@@ -152,6 +162,11 @@ export function fixtureCrv({ product = 'VCarve Pro', version = '12.000', inches 
   CFB.utils.cfb_add(file, 'VectorData/2dDataV2', contours ? fixtureVectors(material, contours) : Buffer.alloc(4097, 14));
   CFB.utils.cfb_add(file, 'Toolpaths/ToolpathData', savedToolpaths ? toolpathFixture(material, savedToolpaths) : Buffer.from([1, 3, 5]));
   if (withPreview) CFB.utils.cfb_add(file, 'PreviewData/Preview2D_GIF', gif);
+  if (withPreview3d) {
+    const image = Buffer.from(png);
+    if (withPreview3d === 'oversized') image.writeUInt32BE(4096, 16);
+    CFB.utils.cfb_add(file, 'PreviewData/Preview3D_PNG', image);
+  }
   return Buffer.from(CFB.write(file, { type: 'buffer' }));
 }
 

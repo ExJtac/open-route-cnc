@@ -1,6 +1,6 @@
 {
   "name": "open-route-cnc",
-  "version": "0.9.0-beta.3",
+  "version": "0.9.0-beta.4",
   "private": true,
   "description": "Local-first CNC design, nesting, CAM, and wrapped rotary engraving",
   "license": "Apache-2.0",

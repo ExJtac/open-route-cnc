@@ -1,11 +1,17 @@
-import { archiveId, declaration, matches, readParameter, versionRecord, wideString } from './archive.js';
+import { archiveId, declaration, matches, readParameter, readParameterBody, versionRecord, wideString } from './archive.js';
 import { readHeaderTool } from './stored-tools.js';
 
 const nodeClass = declaration('mcToolpathNode');
+const folderClass = declaration('mcToolpathGroupNode');
+const folderReference = [4, 128, 3, 0, 0, 0, 255, 254, 255];
+const MAX_NODES = 240;
+const MAX_FOLDER_DEPTH = 8;
 const nodeReference = [1, 128, 3, 0, 0, 0, 255, 254, 255];
 const entityGroup = declaration('veEntityGroup');
+const parameterClass = declaration('utParameter');
+const uuid = /^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i;
 const ascii = new TextDecoder();
-const knownFields = new Set(['ToolpathType', '_ppdInMM', '_ppdStartDepth', '_ppdCutDepth',
+const knownFields = new Set(['ToolpathType', 'EditingDialog', '_ppdInMM', '_ppdStartDepth', '_ppdCutDepth',
   '_ppdUseTabs', '_ppdTabLength', '_ppdTabThickness', '_ppdAllowance', '_ppdProfileMode',
   '_ppdDoFluting', '_ppdProjectToolpath', '_ppd3dTabs']);
 const recipeFields = /^(?:_vcpd|_mtpkpd|_mtpkptpd|_vcgf(?:FilterUsed|SetDepthFromGeometry)$)/;
@@ -26,7 +32,7 @@ function childrenAt(bytes, view, node) {
 
 function operationStart(bytes, view, node) {
   const position = node.end + 1;
-  if (position + 2 > bytes.length || bytes[node.end] !== 1) return null;
+  if (position + 2 > bytes.length || bytes[node.end] > 1) return null;
   const tag = view.getUint16(position, true);
   let body = position + 2;
   if (tag === 0xffff) {
@@ -104,12 +110,30 @@ function pocketRecipe(read, select) {
   return { kind, startDepth, cutDepth, ...(selection ? { pocket: { selection } } : {}) };
 }
 
-function readRecipe(bytes, view, start, limit, known, readTool) {
+function parameterReference(bytes, view, start, end) {
+  const limit = Math.min(end, start + 4096);
+  const identity = field => field?.name === 'db_geom_id' && field.type === 3 && uuid.test(field.value);
+  const version = field => field?.name === 'db_version' && field.type === 1 && field.value === 1;
+  for (let offset = start; offset + parameterClass.length + 4 <= limit; offset++) {
+    if (bytes[offset] !== 255 || !matches(bytes, offset, parameterClass)) continue;
+    const first = readParameterBody(bytes, view, offset + parameterClass.length, limit);
+    if (!first || first.end + 2 > limit) return null;
+    const tag = view.getUint16(first.end, true);
+    if (tag <= 0x8000 || tag === 0xffff) return null;
+    const second = readParameter(bytes, view, first.end, limit, tag);
+    return identity(first) && version(second) || version(first) && identity(second) ? tag : null;
+  }
+  return null;
+}
+
+function readRecipe(bytes, view, start, limit, known, parameterTag, readTool) {
+  if (!parameterTag) return {};
   const fields = new Map(), ambiguous = new Set();
+  const header = [parameterTag & 255, parameterTag >>> 8, 2, 0, 0, 0];
   let selectionEnd = limit;
   for (let offset = start; offset + 10 <= limit; offset++) {
-    if (bytes[offset] !== 9 || !matches(bytes, offset, [9, 128, 2, 0, 0, 0])) continue;
-    const parameter = readParameter(bytes, view, offset, limit, 0x8009);
+    if (bytes[offset] !== header[0] || !matches(bytes, offset, header)) continue;
+    const parameter = readParameter(bytes, view, offset, limit, parameterTag);
     if (!parameter || !(knownFields.has(parameter.name) || recipeFields.test(parameter.name))) continue;
     if (parameter.name === 'ToolpathType') selectionEnd = Math.min(selectionEnd, offset);
     const other = fields.get(parameter.name);
@@ -124,9 +148,12 @@ function readRecipe(bytes, view, start, limit, known, readTool) {
   const tool = readTool(start, Math.min(selectionEnd, source?.offset ?? limit), source?.offset);
   const toolDetails = tool ? { tool } : {};
   const select = () => source?.selection;
-  if (kind === 'VCarveToolpath') return { ...vcarveRecipe(read, select), ...toolDetails };
+  if (kind === 'VCarveToolpath') {
+    if (read('EditingDialog', 3) === 'ui3CarvingForm') return { kind: 'Sketch carving', ...toolDetails };
+    return { ...vcarveRecipe(read, select), ...toolDetails };
+  }
   if (kind === 'Pocket') return { ...pocketRecipe(read, select), ...toolDetails };
-  const label = kind;
+  const label = { RoughMachine: '3D roughing', FinishMachine: '3D finishing' }[kind] ?? kind;
   const side = profileSides.get(kind);
   if (!side) return { kind: label, ...toolDetails };
   const scale = depthScale(read, '_ppd');
@@ -150,31 +177,54 @@ export function readStoredToolpaths(bytes, known) {
   const top = nodeAt(bytes, view, root.end + 9);
   if (top?.name !== 'Top') return null;
   const expected = childrenAt(bytes, view, top);
-  if (expected === null) return null;
-  const nodes = [], ids = new Set([root.id, top.id]);
-  let bottom;
+  if (expected === null || expected > MAX_NODES) return null;
+
+  // The tree is serialized in preorder. Operation motion can occupy megabytes
+  // between two typed nodes, so use child counts to verify the recovered hierarchy.
+  const entries = [], ids = new Set([root.id, top.id]);
+  const stack = [{ name: 'Top', remaining: expected }];
+  let bottom, firstFolderClass = false;
   for (let offset = top.end + 7; offset + nodeReference.length <= bytes.length; offset++) {
-    if (bytes[offset] !== 1 || !matches(bytes, offset, nodeReference)) continue;
-    const node = nodeAt(bytes, view, offset + 2);
+    const literal = bytes[offset] === 255 && matches(bytes, offset, folderClass);
+    const folder = literal || (firstFolderClass && bytes[offset] === 4 && matches(bytes, offset, folderReference));
+    if (!folder && (bytes[offset] !== 1 || !matches(bytes, offset, nodeReference))) continue;
+    const node = nodeAt(bytes, view, offset + (literal ? folderClass.length : 2));
     if (!node) continue;
-    const start = operationStart(bytes, view, node);
-    if (start === null) {
-      if (node.name === 'Bottom' && childrenAt(bytes, view, node) === 0) { bottom = offset; break; }
+    const start = folder ? null : operationStart(bytes, view, node);
+    const children = start === null ? childrenAt(bytes, view, node) : null;
+    if (!folder && start === null) {
+      if (node.name === 'Bottom' && children === 0) { bottom = offset; break; }
       continue;
     }
-    if (nodes.length >= expected || ids.has(node.id)) return null;
+
+    while (stack.length && stack.at(-1).remaining === 0) stack.pop();
+    if (!stack.length || entries.length >= MAX_NODES || ids.has(node.id)) return null;
     ids.add(node.id);
-    nodes.push({ offset, start, name: node.name });
-    offset = start - 1;
+    stack.at(-1).remaining--;
+    const path = stack.slice(1).map(frame => frame.name);
+    entries.push({ offset, start, name: node.name, path });
+    if (folder) {
+      if (children === null || children > MAX_NODES || path.length >= MAX_FOLDER_DEPTH) return null;
+      if (literal && entries.length === 1) firstFolderClass = true;
+      stack.push({ name: node.name, remaining: children });
+    }
+    offset = (folder ? node.end + 7 : start) - 1;
   }
-  if (bottom === undefined || nodes.length !== expected) return null;
+  if (bottom === undefined || stack.some(frame => frame.remaining)) return null;
+
+  const first = entries.findIndex(node => node.start !== null);
+  const parameterTag = first === -1 ? null : parameterReference(bytes, view, entries[first].start, entries[first + 1]?.offset ?? bottom) ??
+    (entries.some(node => node.start === null) ? null : 0x8009);
   let firstClass;
-  return nodes.map((node, index) => {
+  return entries.flatMap((node, index) => {
+    if (node.start === null) return [];
     const readTool = (start, limit, selectionOffset) => {
       const result = readHeaderTool(bytes, view, start, limit, selectionOffset, firstClass);
       if (index === 0) firstClass = result?.declared;
       return result?.tool;
     };
-    return { name: node.name, ...readRecipe(bytes, view, node.start, nodes[index + 1]?.offset ?? bottom, known, readTool) };
+    const path = node.path.length ? { folder: node.path } : {};
+    return [{ name: node.name, ...path,
+      ...readRecipe(bytes, view, node.start, entries[index + 1]?.offset ?? bottom, known, parameterTag, readTool) }];
   });
 }
