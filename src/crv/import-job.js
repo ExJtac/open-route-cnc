@@ -1,4 +1,4 @@
-import { id, makeOperation, newProject, shape, validateProject } from '../project.js';
+import { id, makeOperation, MAX_TOOLS, newProject, shape, validateProject } from '../project.js';
 
 export function crvJob({ material, editable, editableText, toolpathDrafts }, filename, options = {}) {
   const job = newProject();
@@ -23,12 +23,23 @@ export function crvJob({ material, editable, editableText, toolpathDrafts }, fil
   });
 
   if (options.drafts) {
+    const importedTools = new Map();
     job.operations = toolpathDrafts.map(source => {
       const kind = source.operation;
       const { selection, ...settings } = source[kind];
       const contourSelection = selection.filter(id => shapeIds.has(id)).map(id => shapeIds.get(id));
       const textSelection = selection.filter(id => textIds.has(id)).map(id => textIds.get(id));
       const operation = makeOperation(kind, contourSelection, job);
+      const imported = source.tool;
+      if (imported && imported.kind === job.tools.find(t => t.id === operation.toolId)?.kind) {
+        const key = JSON.stringify(imported);
+        if (!importedTools.has(key) && job.tools.length < MAX_TOOLS) {
+          const tool = { ...imported, id: id() };
+          importedTools.set(key, tool);
+          job.tools.push(tool);
+        }
+        operation.toolId = importedTools.get(key)?.id ?? operation.toolId;
+      }
       const depth = source.cutDepth ?? Math.min(operation.depth, thickness - source.startDepth);
       const crvDraft = kind === 'vcarve' ? (source.cutDepth === undefined ? 'vcarve-limit' : 'vcarve-flat') : kind;
       return { ...operation, ...settings, crvDraft, name: source.name.slice(0, 100),

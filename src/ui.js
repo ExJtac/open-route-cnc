@@ -202,6 +202,8 @@ function operationsPanel(state) {
 function operationForm(state, o) {
   const index = state.project.operations.indexOf(o), p = 'operation.';
   const toolOptions = state.project.tools.map(tool => [tool.id, tool.name]);
+  const tool = state.project.tools.find(item => item.id === o.toolId);
+  const needsFeeds = tool.feed === null || tool.plunge === null;
   const planned = state.plan.operations.find(item => item.operation.id === o.id);
   const resolved = planned?.vcarveStrategy;
   const linked = o.textIds?.length ?? 0;
@@ -221,6 +223,8 @@ function operationForm(state, o) {
   return section('Toolpath settings', `${input('Name', p + 'name', o.name)}
     ${select('Tool', p + 'toolId', o.toolId, toolOptions)}
     ${draftNote ? `<p>${draftNote}</p>` : ''}
+    ${needsFeeds ? `<p>Set the cut and plunge feeds before exporting this toolpath.</p>
+      ${button(`edit-tool:${h(tool.id)}`, 'Set cutter feeds', '', 'outline wide')}` : ''}
     ${usesRelief(o.kind) ? `${select('Raster direction', p + 'rasterAxis', o.rasterAxis, [['x', 'Along X'], ['y', 'Along Y']])}
       ${select('Machining boundary', p + 'boundary', o.boundary, [['model', 'Model bounds'], ['vectors', 'Selected vectors'], ['stock', 'Stock bounds']])}
       <div class="fields grid2">${o.boundary === 'model' ? num('Boundary margin', p + 'margin', o.margin) :
@@ -247,7 +251,7 @@ function operationForm(state, o) {
 
 function toolPanel({ project }) {
   return section('Tool library', `<p>Tool dimensions and feeds are shared by every operation that uses the tool. Set them for your stock and machine.</p>
-    ${project.tools.map(t => `<button class="vector-row" data-action="edit-tool:${h(t.id)}">${icon('drafting-compass')}<span>${h(t.name)}</span><small>${t.diameter} mm</small></button>`).join('')}
+    ${project.tools.map(t => `<button class="vector-row" data-action="edit-tool:${h(t.id)}">${icon('drafting-compass')}<span>${h(t.name)}</span><small>${t.feed === null || t.plunge === null ? 'Set feeds' : `${t.diameter} mm`}</small></button>`).join('')}
     ${button('add-tool', 'Add tool', 'plus', 'outline wide')}`);
 }
 
@@ -367,7 +371,8 @@ export function dialogBody(kind, state, data = {}) {
         ${liveText.length ? `<details class="crv-records"><summary>Live text (${liveText.length})</summary><ul>${liveText.map(item =>
           `<li>${h(item.text)} <small>${h(item.font)} · ${h(item.layer)}</small></li>`).join('')}</ul></details>` : ''}
         ${savedToolpaths?.length ? `<details class="crv-records"><summary>Saved toolpaths (${savedToolpaths.length})</summary><ol>${savedToolpaths.map(item =>
-          `<li>${h(item.name)}${item.kind ? ` <small>${h(item.kind)}${item.cutDepth !== undefined ? ` · ${round(item.cutDepth)} mm cut depth` : ''}</small>` : ''}</li>`).join('')}</ol></details>` : ''}
+          `<li>${h(item.name)}${item.kind ? ` <small>${h(item.kind)}${item.cutDepth !== undefined ? ` · ${round(item.cutDepth)} mm cut depth` : ''}</small>` : ''}
+            ${item.tool ? `<small>${h(item.tool.name)} · ${round(item.tool.diameter)} mm${item.tool.feed === null ? ' · Feed units unverified' : ''}</small>` : ''}</li>`).join('')}</ol></details>` : ''}
         ${toolpathDrafts?.length ? `<label class="check-control"><input type="checkbox" data-field="crv.drafts"><span>Include disabled ${draftKinds} drafts (${toolpathDrafts.length})</span></label>
           <p class="dialog-description">Choose cutters and review the settings and preview before exporting. OpenRoute generates fresh motion.</p>` : ''}
         <div class="dialog-footer">${button('close-dialog', 'Close', '', 'outline')}
@@ -419,10 +424,14 @@ export function dialogBody(kind, state, data = {}) {
   }
   if (kind === 'tool') {
     const t = data.item, p = 'tool.';
-    return { title: 'Tool settings', description: 'Feed, plunge, stepdown and stepover values apply wherever this tool is used.',
+    const description = t.feed === null || t.plunge === null
+      ? 'Enter cut and plunge feeds in millimeters per minute. The source feed units could not be verified.'
+      : 'Feed, plunge, stepdown and stepover values apply wherever this tool is used.';
+    return { title: 'Tool settings', description,
       body: `${input('Tool name', p + 'name', t.name)}${select('Type', p + 'kind', t.kind, [['flat', 'Flat end mill'], ['ball', 'Ball nose'], ['vbit', 'V-bit'], ['drill', 'Drill']])}
       <div class="fields grid2">${num('Diameter', p + 'diameter', t.diameter)}${num('V-bit included angle', p + 'angle', t.angle, '°', t.kind !== 'vbit')}
-      ${num('Cut feed', p + 'feed', t.feed, 'mm/min')}${num('Plunge feed', p + 'plunge', t.plunge, 'mm/min')}
+      ${input('Cut feed', p + 'feed', t.feed ?? '', { number: true, unit: 'mm/min' })}
+      ${input('Plunge feed', p + 'plunge', t.plunge ?? '', { number: true, unit: 'mm/min' })}
       ${num('Stepdown', p + 'stepdown', t.stepdown)}${num('Stepover', p + 'stepover', t.stepover)}
       ${num('Spindle speed', p + 'rpm', t.rpm, 'rpm')}</div>${button('delete-tool', 'Delete tool', 'trash-2', 'outline')}` };
   }

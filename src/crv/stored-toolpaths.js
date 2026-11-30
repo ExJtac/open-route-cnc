@@ -1,4 +1,5 @@
 import { archiveId, declaration, matches, readParameter, versionRecord, wideString } from './archive.js';
+import { readHeaderTool } from './stored-tools.js';
 
 const nodeClass = declaration('mcToolpathNode');
 const nodeReference = [1, 128, 3, 0, 0, 0, 255, 254, 255];
@@ -60,10 +61,10 @@ function readSelection(bytes, view, start, limit, known) {
       ? [...new Set(resolved.flat())] : null;
     if (literal) {
       if (explicit !== undefined) return null;
-      explicit = selection;
+      explicit = { offset, selection };
     } else if (selection) {
       multipleReferences ||= referenceResult !== undefined;
-      referenceResult = selection;
+      referenceResult = { offset, selection };
     }
   }
   return explicit !== undefined ? explicit : multipleReferences ? null : referenceResult ?? null;
@@ -103,7 +104,7 @@ function pocketRecipe(read, select) {
   return { kind, startDepth, cutDepth, ...(selection ? { pocket: { selection } } : {}) };
 }
 
-function readRecipe(bytes, view, start, limit, known) {
+function readRecipe(bytes, view, start, limit, known, readTool) {
   const fields = new Map(), ambiguous = new Set();
   let selectionEnd = limit;
   for (let offset = start; offset + 10 <= limit; offset++) {
@@ -119,22 +120,25 @@ function readRecipe(bytes, view, start, limit, known) {
   const read = (name, type) => !ambiguous.has(name) && fields.get(name)?.type === type ? fields.get(name).value : undefined;
   const kind = read('ToolpathType', 3);
   if (!kind || /[\x00-\x1f]/u.test(kind) || kind.length > 100) return {};
-  const select = () => readSelection(bytes, view, start, selectionEnd, known);
-  if (kind === 'VCarveToolpath') return vcarveRecipe(read, select);
-  if (kind === 'Pocket') return pocketRecipe(read, select);
+  const source = readSelection(bytes, view, start, selectionEnd, known);
+  const tool = readTool(start, Math.min(selectionEnd, source?.offset ?? limit), source?.offset);
+  const toolDetails = tool ? { tool } : {};
+  const select = () => source?.selection;
+  if (kind === 'VCarveToolpath') return { ...vcarveRecipe(read, select), ...toolDetails };
+  if (kind === 'Pocket') return { ...pocketRecipe(read, select), ...toolDetails };
   const label = kind;
   const side = profileSides.get(kind);
-  if (!side) return { kind: label };
+  if (!side) return { kind: label, ...toolDetails };
   const scale = depthScale(read, '_ppd');
   const startDepth = read('_ppdStartDepth', 0) * scale, cutDepth = read('_ppdCutDepth', 0) * scale;
-  if (!(startDepth >= 0 && cutDepth > 0 && startDepth + cutDepth <= 500)) return { kind: label };
+  if (!(startDepth >= 0 && cutDepth > 0 && startDepth + cutDepth <= 500)) return { kind: label, ...toolDetails };
   const selection = select();
   const tabs = read('_ppdUseTabs', 2);
   const tabWidth = read('_ppdTabLength', 0) * scale, tabHeight = read('_ppdTabThickness', 0) * scale;
   const usableTabs = tabs === 0 || (tabs === 1 && tabWidth >= 0.1 && tabWidth <= 1000 && tabHeight >= 0.1 && tabHeight <= 500);
   const standard = read('_ppdAllowance', 0) === 0 && read('_ppdProfileMode', 1) === 0 &&
     ['_ppdDoFluting', '_ppdProjectToolpath', '_ppd3dTabs'].every(name => read(name, 2) === 0);
-  return { kind: label, startDepth, cutDepth,
+  return { kind: label, startDepth, cutDepth, ...toolDetails,
     ...(selection && usableTabs && standard ? { profile: { selection, side, ...(tabs ? { tabs: true, tabWidth, tabHeight } : {}) } } : {}) };
 }
 
@@ -164,6 +168,13 @@ export function readStoredToolpaths(bytes, known) {
     offset = start - 1;
   }
   if (bottom === undefined || nodes.length !== expected) return null;
-  return nodes.map((node, index) => ({ name: node.name,
-    ...readRecipe(bytes, view, node.start, nodes[index + 1]?.offset ?? bottom, known) }));
+  let firstClass;
+  return nodes.map((node, index) => {
+    const readTool = (start, limit, selectionOffset) => {
+      const result = readHeaderTool(bytes, view, start, limit, selectionOffset, firstClass);
+      if (index === 0) firstClass = result?.declared;
+      return result?.tool;
+    };
+    return { name: node.name, ...readRecipe(bytes, view, node.start, nodes[index + 1]?.offset ?? bottom, known, readTool) };
+  });
 }

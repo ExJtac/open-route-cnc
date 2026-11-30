@@ -598,3 +598,33 @@ test('a saved pocket draft imports its nested contours and produces reviewed G-c
   await page.getByRole('button', { name: 'Review G-code' }).click();
   await expect(page.getByLabel('Generated G-code')).toContainText('Z-4.0000');
 });
+
+test('an imported cutter with unknown feed units waits for explicit rates before export', async ({ page }) => {
+  const { fixtureCrv } = await import('./crv/fixture.js');
+  await page.goto('/');
+  await page.locator('#file-picker').setInputFiles({ name: 'Pocket cutter.crv', mimeType: 'application/octet-stream',
+    buffer: fixtureCrv({ contours: { grouped: true }, savedToolpaths: { kind: 'pocket', tool: { rateUnits: 0 } } }) });
+  await page.getByText('Saved toolpaths (1)').click();
+  await expect(page.getByText(/Fixture end mill · 3.175 mm · Feed units unverified/)).toBeVisible();
+  await page.getByLabel('Include disabled toolpath drafts (1)').check();
+  await page.getByRole('button', { name: 'Import editable contours' }).click();
+  await step(page, 'Toolpaths').click();
+  await page.getByRole('button', { name: 'Fixture pocket Off' }).click();
+  await expect(page.getByLabel('Tool', { exact: true }).locator('option:checked')).toHaveText('Fixture end mill');
+  await page.getByLabel('Include in export').check();
+  await expect(page.getByText(/Set cut and plunge feeds for the selected cutter/)).toBeVisible();
+  await step(page, 'Export').click();
+  await expect(page.getByRole('button', { name: 'Review G-code' })).toBeDisabled();
+  await step(page, 'Toolpaths').click();
+  await page.getByRole('button', { name: 'Set cutter feeds' }).click();
+  await expect(page.getByLabel('Cut feed', { exact: true })).toHaveValue('');
+  await expect(page.getByLabel('Plunge feed', { exact: true })).toHaveValue('');
+  await expect(page.getByLabel('Diameter', { exact: true })).toHaveValue('3.175');
+  await page.getByLabel('Cut feed', { exact: true }).fill('500');
+  await page.getByLabel('Plunge feed', { exact: true }).fill('100');
+  await page.getByRole('button', { name: 'Apply settings' }).click();
+  await expect(page.getByRole('button', { name: 'Fixture pocket Ready' })).toBeVisible();
+  await step(page, 'Export').click();
+  await page.getByRole('button', { name: 'Review G-code' }).click();
+  await expect(page.getByLabel('Generated G-code')).toContainText('F100');
+});

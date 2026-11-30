@@ -134,6 +134,7 @@ function operationPlan(project, operation) {
       'A vector exceeds configured A-axis travel. Keep vectors between the seam and the angular travel limit.');
   }
   requireCondition(maxDepth <= stock.thickness + EPS && maxDepth <= machine.depth + EPS, 'The requested depth exceeds the stock thickness or available machine Z travel.');
+  requireCondition(tool.feed !== null && tool.plunge !== null, 'Set cut and plunge feeds for the selected cutter before exporting.');
   requireCondition(Math.max(tool.feed, tool.plunge) <= machine.maxFeed, 'The tool feed or plunge exceeds the configured machine limit.');
   requireCondition(tool.rpm <= machine.maxRPM, 'The tool RPM exceeds the configured spindle limit.');
   const engravingVBit = kind === 'engrave' && tool.kind === 'vbit';

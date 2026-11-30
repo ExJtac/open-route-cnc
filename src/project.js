@@ -4,7 +4,8 @@ import { defaultRotary, circumference, rotaryTravel } from './rotary/setup.js';
 import { sampleRelief, validateFacets } from './relief/model.js';
 
 export const FORMAT = 'open-route-project';
-const VERSION = 6;
+const VERSION = 7;
+export const MAX_TOOLS = 24;
 export const MAX_TEXT_BLOCKS = 80;
 export const MAX_TEXT_LENGTH = 240;
 export const validTextContent = text => typeof text === 'string' && text.trim() && text.length <= MAX_TEXT_LENGTH &&
@@ -160,7 +161,7 @@ export function validateProject(value) {
 
   const input = obj(value, 'project');
   oneOf(input.format, 'format', [FORMAT]);
-  oneOf(input.version, 'version', [1, 2, 3, 4, 5, VERSION]);
+  oneOf(input.version, 'version', [1, 2, 3, 4, 5, 6, VERSION]);
   const name = string(input.name, 'job name');
   const s = obj(input.stock, 'stock'), m = obj(input.machine, 'machine');
   const stock = {
@@ -239,13 +240,13 @@ export function validateProject(value) {
       z: number(c.z, 'keep-out height', 0.1, 1000) };
   });
   unique(clamps.map(item => item.id), 'duplicate keep-out IDs');
-  const tools = array(input.tools, 'tools', 1, 24).map(item => {
+  const tools = array(input.tools, 'tools', 1, MAX_TOOLS).map(item => {
     const t = obj(item, 'tool');
     return { id: string(t.id, 'tool ID'), name: string(t.name, 'tool name'),
       kind: oneOf(t.kind, 'tool type', ['flat', 'vbit', 'drill', 'ball']),
       diameter: number(t.diameter, 'tool diameter', 0.1, 100),
-      angle: number(t.angle, 'V-bit angle', 1, 170), feed: number(t.feed, 'cut feed', 1, 100000),
-      plunge: number(t.plunge, 'plunge feed', 1, 100000), rpm: number(t.rpm, 'tool RPM', 1, 100000),
+      angle: number(t.angle, 'V-bit angle', 1, 170), feed: t.feed === null ? null : number(t.feed, 'cut feed', 1, 100000),
+      plunge: t.plunge === null ? null : number(t.plunge, 'plunge feed', 1, 100000), rpm: number(t.rpm, 'tool RPM', 1, 100000),
       stepdown: number(t.stepdown, 'stepdown', 0.01, 250), stepover: number(t.stepover, 'stepover', 0.01, 100) };
   });
   const toolIds = unique(tools.map(item => item.id), 'duplicate tool IDs');

@@ -32,7 +32,23 @@ function textFixture(owner, broken, inMM, scale) {
     declaration('txtArcText'), words(broken ? 0 : 1), Buffer.alloc(63)]);
 }
 
-function toolpathFixture(material, { missingVector, advanced, kind = 'profile', flat } = {}) {
+function fixtureTool(kind, { rateUnits = 4, corrupted, reference = false } = {}) {
+  const vbit = kind === 'vcarve';
+  const header = Buffer.alloc(77);
+  header.writeUInt32LE(corrupted ? 99 : 2, 0);
+  header.writeUInt32LE(vbit ? 3 : 1, 4);
+  header.writeUInt32LE(7, 16);
+  [0.125, 0.05, 0.04, 15, 4].forEach((value, index) => header.writeDoubleLE(value, 21 + 8 * index));
+  header.writeUInt32LE(rateUnits, 61);
+  header.writeUInt32LE(12000, 65);
+  const name = Buffer.from(vbit ? 'Fixture V-bit\0' : 'Fixture end mill\0');
+  header.writeUInt32LE(name.length, 73);
+  return Buffer.concat([reference ? bytes(7, 128) : declaration(vbit ? 'mcVBitTool' : 'mcEndMillTool'), header,
+    name, doubles([0]), words(1, 1, 0), ...(vbit ? [words(1), doubles([75])] : []),
+    words(3), bytes(0), doubles([0.2, 0.2, 0, 0.4])]);
+}
+
+function toolpathFixture(material, { missingVector, advanced, kind = 'profile', flat, tool, repeat = false } = {}) {
   const node = (tag, name, digest, suffix) => {
     const version = Buffer.from(versionRecord);
     version[63] = digest.charCodeAt(0);
@@ -58,12 +74,14 @@ function toolpathFixture(material, { missingVector, advanced, kind = 'profile', 
   const name = { profile: 'Fixture cutout', vcarve: 'Fixture lettering', pocket: 'Fixture pocket' }[kind];
   const selection = kind === 'pocket' ? [18] : kind === 'vcarve' ? [21, 29] : [21];
   if (missingVector) selection[selection.length - 1] = 90;
-  const operation = Buffer.concat([bytes(1), declaration(kind === 'profile' ? 'mcProfileToolpath' : 'mcCompositeToolpath'),
-    words(10), Buffer.alloc(16, 45), wideString(name), Buffer.alloc(90), bytes(1), declaration('veEntityGroup'),
-    words(2), bytes(0), words(selection.length), ...selection.map(id => Buffer.alloc(16, id)),
+  const operation = (label, reference) => Buffer.concat([bytes(1), declaration(kind === 'profile' ? 'mcProfileToolpath' : 'mcCompositeToolpath'),
+    words(10), Buffer.alloc(16, 45), wideString(label), tool ? fixtureTool(kind, { ...tool, reference }) : Buffer.alloc(90),
+    bytes(1), declaration('veEntityGroup'), words(2), bytes(0), words(selection.length), ...selection.map(id => Buffer.alloc(16, id)),
     ...{ profile, vcarve, pocket }[kind].map(args => parameter(9, ...args))]);
+  const duplicate = `${name} 2`;
   return Buffer.concat([words(6, 1), ...node(declaration('mcToolpathNode'), 'Root', '1', children(2)),
-    ...node(ref, 'Top', '2', children(1)), ...node(ref, name, '3', operation), ...node(ref, 'Bottom', '4', children(0))]);
+    ...node(ref, 'Top', '2', children(repeat ? 2 : 1)), ...node(ref, name, '3', operation(name, false)),
+    ...(repeat ? node(ref, duplicate, '5', operation(duplicate, true)) : []), ...node(ref, 'Bottom', '4', children(0))]);
 }
 
 function fixtureVectors(material, { multiSheet, unknownFirst, wrongOwner, gap, outsideStock, grouped, badSheet, badControl, liveText, brokenText }) {

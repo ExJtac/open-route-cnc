@@ -15,7 +15,7 @@ Open the HTML file from the [GitHub release](https://github.com/ExJtac/open-rout
 
 When consecutive toolpaths use the same tool, choose **Review G-code → Program layout → Combine adjacent toolpaths with the same tool**. Each combined file covers the range of toolpath numbers shown in its name. Toolpaths run in the order shown in the planner, with a clearance move between them. Each tool change begins a new file.
 
-Save **.oroute** to keep a portable project that includes the drawing, stock, workholding, settings, tools, and operation order. Open it to replace the current draft, or import an SVG or DXF to add vectors to the draft. The workbench opens OpenRoute project versions 1 through 6.
+Save **.oroute** to keep a portable project that includes the drawing, stock, workholding, settings, tools, and operation order. Open it to replace the current draft, or import an SVG or DXF to add vectors to the draft. The workbench opens OpenRoute project versions 1 through 7.
 
 ## Supported work
 
@@ -58,7 +58,7 @@ Choose a **.crv** file up to 16 MB from **Open**. OpenRoute reads it locally and
 
 Compare the editable drawing with the embedded preview before assigning toolpaths. In **Design → Text**, edit the recovered wording, baseline, cap height, and angle. Choose a local TTF or OTF font and select **Generate outlines** to make closed contours, including letter counters. The project stores the text and contours. Font substitution and source typography can change the result. Use SVG or DXF for text on a curve, exact original lettering geometry, and multi-sheet drawings.
 
-Select **Include disabled toolpath drafts** to import supported saved profiles, V-carves, and pockets. OpenRoute uses the saved vector selections and depth settings and generates fresh motion. Review each cutter, pass, and tab placement before enabling export. A V-carve saved at full depth needs a maximum depth for OpenRoute. Linked live text needs generated outlines. A pocket draft uses one cutter and OpenRoute's own clearing passes. Operations with unsupported settings or incomplete selections remain in the inspector for reference.
+Select **Include disabled toolpath drafts** to import supported saved profiles, V-carves, and pockets. OpenRoute uses the saved vector selections and depth settings and generates fresh motion. Verified flat end mills and V-bits are added to the job tool library, including their cutting geometry and spindle speed. A cutter with unverified feed units has blank feed fields. Set both before exporting. Review each cutter, pass, and tab placement before enabling export. A V-carve saved at full depth needs a maximum depth for OpenRoute. Linked live text needs generated outlines. A pocket draft uses one cutter and OpenRoute's own clearing passes. Operations with unsupported settings or incomplete selections remain in the inspector for reference.
 
 OpenRoute recovered 27 contours and a pocket draft from Vectric's public [simple sign](https://www.vectric.com/vectric-community/free-projects/free-trial-projects/create-a-simple-sign/). It recovered 22 contours, editable text, and a V-carve draft from the [V-carved sign](https://www.vectric.com/vectric-community/free-projects/free-trial-projects/create-a-v-carved-sign/). Both designs also yielded a cutout profile draft. The metric [profile toolpath sample](https://www.vectric.com/vectric-community/free-projects/free-trial-projects/import-vectors-and-create-profile-toolpaths/) opens in inspection mode because it has multiple sheets.
 

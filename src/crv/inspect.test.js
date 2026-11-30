@@ -184,3 +184,49 @@ test('saved V-carve drafts retain checked text references and wait for regenerat
   assert.match(program.text, /G1/);
   assert.ok(plan.operations[0].moves.some(move => move.type === 'cut' && move.x >= text.x && move.z < 0));
 });
+
+test('saved tools carry verified feed rates and share one library entry across matching operations', () => {
+  const info = inspectCrv(arrayBuffer(fixtureCrv({ contours: {}, savedToolpaths: { tool: {}, repeat: true } })));
+  const [first, second] = info.savedToolpaths;
+  const expected = { name: 'Fixture end mill', kind: 'flat', diameter: 3.175, angle: 60,
+    stepdown: 1.27, stepover: 1.016, rpm: 12000, feed: 381, plunge: 101.6 };
+  assert.deepEqual(first.tool, expected);
+  assert.deepEqual(second.tool, expected);
+  const job = crvJob(info, 'Cutter.crv', { drawing: true, drafts: true });
+  const operation = job.operations[0];
+  assert.equal(operation.toolId, job.operations[1].toolId);
+  assert.deepEqual(job.tools.filter(tool => tool.name === expected.name), [{ ...expected, id: operation.toolId }]);
+  assert.ok(job.operations.every(op => !op.enabled));
+  operation.enabled = true;
+  job.machine.spindle = 'controlled';
+  const [program] = outputFiles(planJob(job));
+  assert.match(program.text, /M3 S12000/);
+  assert.match(program.text, /F101\.6/);
+  assert.match(program.text, /F381\.0000(?:\s|$)/);
+});
+
+test('a V-bit uses the archived angle, and unverified rate units leave both rates unset', () => {
+  const raw = fixtureCrv({ contours: { liveText: true }, savedToolpaths: { kind: 'vcarve', tool: { rateUnits: 0 } } });
+  const info = inspectCrv(arrayBuffer(raw));
+  const [source] = info.savedToolpaths;
+  assert.equal(source.tool.angle, 75);
+  assert.deepEqual([source.tool.feed, source.tool.plunge], [null, null]);
+
+  const pocket = inspectCrv(arrayBuffer(fixtureCrv({
+    contours: { grouped: true }, savedToolpaths: { kind: 'pocket', tool: { rateUnits: 0 } },
+  })));
+  const imported = crvJob(pocket, 'Pocket.crv', { drawing: true, drafts: true });
+  const reloaded = validateProject(JSON.parse(encodeProject(imported)));
+  const [op] = reloaded.operations;
+  op.enabled = true;
+  assert.match(planJob(reloaded).blockers.join(), /Set cut and plunge feeds for the selected cutter/);
+  assert.throws(() => outputFiles(planJob(reloaded)), /Resolve all toolpath checks/);
+  const bit = reloaded.tools.find(tool => tool.id === op.toolId);
+  bit.feed = 500;
+  bit.plunge = 100;
+  assert.equal(planJob(reloaded).blockers.length, 0);
+
+  const corrupted = inspectCrv(arrayBuffer(fixtureCrv({ contours: {}, savedToolpaths: { tool: { corrupted: true } } })));
+  assert.equal(corrupted.savedToolpaths[0].tool, undefined);
+  assert.equal(corrupted.toolpathDrafts.length, 1);
+});
